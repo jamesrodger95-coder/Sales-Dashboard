@@ -8,15 +8,15 @@ import QuickLog from './QuickLog';
 import SplashScreen from './SplashScreen';
 
 // Renders the sales-dashboard chrome (top nav, Jarvis, chat, quick-log, splash)
-// on every route EXCEPT /ops. The ops dashboard mounts its own nav and shouldn't
-// show any sales-side assistants — VAs don't need Jarvis or the closing board
-// prompts.
+// on every route EXCEPT /ops and /team. Those sections mount their own nav and
+// shouldn't show any sales-side assistants — the team doesn't need Jarvis or
+// the closing board prompts.
 export default function SalesChrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isOps = pathname?.startsWith('/ops');
+  const ownChrome = pathname?.startsWith('/ops') || pathname?.startsWith('/team');
 
-  if (isOps) {
-    // Ops routes provide their own layout — render children without sales chrome
+  if (ownChrome) {
+    // Ops and team routes provide their own layout — render children without sales chrome
     // and without the pt-14 spacer that offsets the sales top nav.
     return <>{children}</>;
   }
