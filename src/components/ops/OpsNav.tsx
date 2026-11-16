@@ -8,6 +8,7 @@ const navItems = [
   { href: '/ops/measurements', label: 'Measurements' },
   { href: '/ops/production', label: 'Production' },
   { href: '/ops/post-delivery', label: 'Post-Delivery' },
+  { href: '/ops/phone-lookup', label: 'Phone lookup' },
 ];
 
 export default function OpsNav() {

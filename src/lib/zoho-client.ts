@@ -419,3 +419,117 @@ export function buildEmailMaps(leads: ZohoLead[], deals: ZohoDeal[]): {
   deals.forEach(d => { if (d.Email) dealsByEmail.set(d.Email.toLowerCase(), d); });
   return { leadsByEmail, dealsByEmail };
 }
+
+// --- Phone lookup (ops: fill in missing customer phone numbers) ---
+// Searches Leads, Contacts and Deals by email first, then by name, across all
+// owners. Returns every distinct number found with where it came from, so the
+// VA can see when two records disagree.
+
+export interface PhoneHit {
+  phone: string;
+  module: 'Lead' | 'Contact' | 'Deal';
+  field: string;
+  recordName: string;
+  recordId: string;
+  matchedBy: 'email' | 'name';
+  status: string | null;
+}
+
+const CONTACT_PHONE_FIELDS = ['Mobile', 'Phone', 'Home_Phone', 'Other_Phone'] as const;
+const LEAD_PHONE_FIELDS = ['Mobile', 'Phone'] as const;
+
+function normName(s: string): string {
+  return s
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase().replace(/[’'`.-]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+type Rec = Record<string, unknown> & { id: string };
+
+async function zohoSearch(module: string, query: string, fields: string): Promise<Rec[]> {
+  const data = await zohoFetch(`/crm/v6/${module}/search?${query}&fields=${fields}&per_page=10`);
+  return (data.data as Rec[] | undefined) || [];
+}
+
+function str(v: unknown): string | null {
+  return typeof v === 'string' && v.trim() ? v.trim() : null;
+}
+
+function collect(hits: PhoneHit[], rec: Rec, module: PhoneHit['module'], fields: readonly string[], matchedBy: PhoneHit['matchedBy']) {
+  const recordName = str(rec.Full_Name) || str(rec.Deal_Name) || '';
+  const status = str(rec.Status) || str(rec.Stage);
+  for (const f of fields) {
+    const phone = str(rec[f]);
+    if (phone) hits.push({ phone, module, field: f, recordName, recordId: rec.id, matchedBy, status });
+  }
+}
+
+export async function lookupPhones(name: string, email: string): Promise<{ hits: PhoneHit[]; found: string[]; errors: string[] }> {
+  const hits: PhoneHit[] = [];
+  const found: string[] = [];
+  const errors: string[] = [];
+  const leadFields = 'Full_Name,Email,Mobile,Phone,Status';
+  const contactFields = 'Full_Name,Email,Mobile,Phone,Home_Phone,Other_Phone';
+  const dealFields = 'Deal_Name,Email,Phone,Stage,Contact_Name';
+
+  const safe = async <T>(label: string, fn: () => Promise<T>, fallback: T): Promise<T> => {
+    try { return await fn(); } catch (err) {
+      errors.push(`${label}: ${err instanceof Error ? err.message : 'failed'}`);
+      return fallback;
+    }
+  };
+
+  // Deals carry a Contact link; pull that contact's numbers too.
+  const contactIdsSeen = new Set<string>();
+  const addDeal = async (d: Rec, matchedBy: PhoneHit['matchedBy']) => {
+    found.push(`Deal: ${str(d.Deal_Name) || d.id}${str(d.Stage) ? ` (${d.Stage})` : ''}`);
+    collect(hits, d, 'Deal', ['Phone'], matchedBy);
+    const contactId = (d.Contact_Name as { id?: string } | null)?.id;
+    if (contactId && !contactIdsSeen.has(contactId)) {
+      contactIdsSeen.add(contactId);
+      const data = await safe('Contact by id', () => zohoFetch(`/crm/v6/Contacts/${contactId}?fields=${contactFields}`), {} as Record<string, unknown>);
+      const c = ((data.data as Rec[] | undefined) || [])[0];
+      if (c) {
+        found.push(`Contact: ${str(c.Full_Name) || c.id} (via deal)`);
+        collect(hits, c, 'Contact', CONTACT_PHONE_FIELDS, matchedBy);
+      }
+    }
+  };
+
+  // 1) By email
+  if (email) {
+    const q = `email=${encodeURIComponent(email)}`;
+    const [leads, contacts, deals] = await Promise.all([
+      safe('Leads by email', () => zohoSearch('Leads', q, leadFields), []),
+      safe('Contacts by email', () => zohoSearch('Contacts', q, contactFields), []),
+      safe('Deals by email', () => zohoSearch('Deals', q, dealFields), []),
+    ]);
+    for (const l of leads) { found.push(`Lead: ${str(l.Full_Name) || l.id}${str(l.Status) ? ` (${l.Status})` : ''}`); collect(hits, l, 'Lead', LEAD_PHONE_FIELDS, 'email'); }
+    for (const c of contacts) { contactIdsSeen.add(c.id); found.push(`Contact: ${str(c.Full_Name) || c.id}`); collect(hits, c, 'Contact', CONTACT_PHONE_FIELDS, 'email'); }
+    for (const d of deals) await addDeal(d, 'email');
+  }
+
+  // 2) By name — only if email found no number. Word search, then keep exact
+  //    name matches only (accents, case and punctuation ignored).
+  if (hits.length === 0 && name.trim().length >= 3) {
+    const target = normName(name);
+    const q = `word=${encodeURIComponent(name.trim())}`;
+    const [leads, contacts, deals] = await Promise.all([
+      safe('Leads by name', () => zohoSearch('Leads', q, leadFields), []),
+      safe('Contacts by name', () => zohoSearch('Contacts', q, contactFields), []),
+      safe('Deals by name', () => zohoSearch('Deals', q, dealFields), []),
+    ]);
+    for (const l of leads.filter(r => normName(str(r.Full_Name) || '') === target)) {
+      found.push(`Lead: ${str(l.Full_Name)}${str(l.Status) ? ` (${l.Status})` : ''} [name match]`);
+      collect(hits, l, 'Lead', LEAD_PHONE_FIELDS, 'name');
+    }
+    for (const c of contacts.filter(r => normName(str(r.Full_Name) || '') === target)) {
+      contactIdsSeen.add(c.id);
+      found.push(`Contact: ${str(c.Full_Name)} [name match]`);
+      collect(hits, c, 'Contact', CONTACT_PHONE_FIELDS, 'name');
+    }
+    for (const d of deals.filter(r => normName(str(r.Deal_Name) || '').includes(target))) await addDeal(d, 'name');
+  }
+
+  return { hits, found, errors };
+}
