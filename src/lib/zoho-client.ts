@@ -37,10 +37,11 @@ async function readJsonSafely(res: Response): Promise<Record<string, unknown>> {
   // Zoho Search returns 204 (no body) when nothing matches. Avoid the noisy
   // "Unexpected end of JSON input" from calling .json() on an empty response.
   if (res.status === 204) return {};
+  if (!res.ok) throw new Error(`Zoho request failed (HTTP ${res.status})`);
   const text = await res.text();
-  if (!text) return {};
-  try { return JSON.parse(text) as Record<string, unknown>; }
-  catch { return {}; }
+  const result = JSON.parse(text);
+  if (result.status === 'error') throw new Error('Zoho returned an API error');
+  return result;
 }
 
 async function zohoFetch(path: string): Promise<Record<string, unknown>> {
@@ -116,21 +117,11 @@ export interface ZohoDeal {
 
 // --- Stage definitions (from actual Zoho data) ---
 
-// Lead statuses with real counts (total ~2000 for James)
-export const LEAD_PRE_PURCHASE = ['First Contact Made', 'Virtual Demo Booked'];
-export const LEAD_DEMO_DONE = ['Virtual Demo Completed', 'Demo Completed'];
-export const LEAD_PURCHASED = ['Purchased'];
-export const LEAD_NO_SHOW = ['No Show'];
-export const LEAD_GONE_COLD = ['No Contact From Customer', 'No Contact', 'No Contact -'];
-export const LEAD_LOST = ['Customer Said No', 'Not a Lead', 'Dead Lead'];
-
-// Deal stages (from actual Zoho data — ~885 for James)
-export const DEAL_AWAITING = ['Awaiting Measurements', 'Pending Payment Authorisation', 'Customers Not Ordered'];
-export const DEAL_IN_PROGRESS = ['Measurement Issues', 'Measurements Final Checks', 'Prescription Ordered', 'In Manufacturing', 'Order Assembled'];
-export const DEAL_READY = ['Address Confirmed', 'Order Ready to Send'];
-export const DEAL_SHIPPED = ['Order Dispatched to Customer', 'Not Dispatched By Post'];
-export const DEAL_POST_DELIVERY = ['Order Arrived', 'Pending Fit Call', 'Fit not confirmed - customer trialling', 'Loupes Fit', 'No Response from Customer', 'First Repair Raised', 'Second Repair Raised'];
-export const DEAL_PROBLEM = ['Order Refunded', 'LATE', 'Unsold Returned'];
+import {
+  LEAD_PRE_PURCHASE, LEAD_DEMO_DONE, LEAD_PURCHASED, LEAD_NO_SHOW, LEAD_GONE_COLD, LEAD_LOST,
+  DEAL_AWAITING, DEAL_IN_PROGRESS, DEAL_READY, DEAL_SHIPPED, DEAL_POST_DELIVERY, DEAL_PROBLEM,
+} from './crm-stages';
+export * from './crm-stages';
 
 export type LeadCategory = 'pre_purchase' | 'demo_done' | 'purchased' | 'no_show' | 'gone_cold' | 'lost' | 'unknown';
 export type DealCategory = 'awaiting' | 'in_progress' | 'ready' | 'shipped' | 'post_delivery' | 'problem' | 'other';
@@ -170,36 +161,56 @@ export function clearZohoCache() { leadsCache = null; dealsCache = null; }
 const LEAD_FIELDS = 'Full_Name,Email,Mobile,Phone,Status,Lead_Source,Country,City,Created_Time,Modified_Time,Owner';
 const DEAL_FIELDS = 'Deal_Name,Stage,Email,Phone,Country,Total_Order_Value,Contact_Name,Pipeline,Refractive_Magnification,Lighting_Selection,Loupes_Type,Payment_Authorisation_Date,Delivery_Window,Created_Time,Modified_Time,Owner';
 
+// Search has a finite result window. Use disjoint creation dates, splitting
+// busy intervals before reaching the API limit. Never cache a partial result.
+async function ownerRecords<T extends ZohoLead | ZohoDeal>(module: 'Leads' | 'Deals', fields: string): Promise<T[]> {
+  const stamp = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000Z', '+00:00');
+  async function interval(from: number, to: number): Promise<T[]> {
+    const criteria = `((Owner.name:equals:James Rodger)and((Created_Time:greater_equal:${stamp(from)})and(Created_Time:less_than:${stamp(to)})))`;
+    const rows: T[] = [];
+    for (let page = 1; page <= 9; page++) {
+      const params = new URLSearchParams({ criteria, fields, per_page: '200', page: String(page) });
+      const result = await zohoFetch(`/crm/v6/${module}/search?${params}`);
+      if (!Object.keys(result).length && page === 1) return [];
+      const info = result.info as { more_records?: boolean } | undefined;
+      if (!Array.isArray(result.data) || typeof info?.more_records !== 'boolean') {
+        throw new Error(`Invalid Zoho ${module} page ${page}`);
+      }
+      rows.push(...result.data);
+      if (!info.more_records) return rows;
+    }
+    if (to - from <= 1) throw new Error('Zoho search window exhausted');
+    const mid = Math.floor((from + to) / 2);
+    return [...await interval(mid, to), ...await interval(from, mid)];
+  }
+
+  const records = new Map<string, T>();
+  let end = Math.floor(Date.now() / 1000) + 1;
+  for (let year = new Date().getUTCFullYear(); end > 0; year--) {
+    const start = year <= 2022 ? 0 : Date.UTC(year, 0, 1) / 1000;
+    for (const row of await interval(start, end)) records.set(row.id, row);
+    end = start;
+  }
+  return Array.from(records.values());
+}
+
+let loadingLeads: Promise<ZohoLead[]> | undefined;
+let loadingDeals: Promise<ZohoDeal[]> | undefined;
+
 export async function fetchAllJamesLeads(): Promise<ZohoLead[]> {
   if (leadsCache && Date.now() < leadsCache.expiry) return leadsCache.data;
-  const all: ZohoLead[] = [];
-  let page = 1, more = true;
-  while (more && page <= 15) {
-    const data = await zohoFetch(`/crm/v6/Leads/search?criteria=(Owner.name:equals:James Rodger)&fields=${LEAD_FIELDS}&per_page=200&page=${page}`);
-    const leads = (data.data as ZohoLead[] | undefined) || [];
-    all.push(...leads);
-    more = !!(data.info as { more_records?: boolean } | undefined)?.more_records;
-    page++;
-  }
-  console.log(`[Zoho] Fetched ${all.length} leads (cached 5m)`);
-  leadsCache = { data: all, expiry: Date.now() + CACHE_TTL };
-  return all;
+  return loadingLeads ??= ownerRecords<ZohoLead>('Leads', LEAD_FIELDS).then(data => {
+    leadsCache = { data, expiry: Date.now() + CACHE_TTL };
+    return data;
+  }).finally(() => { loadingLeads = undefined; });
 }
 
 export async function fetchAllJamesDeals(): Promise<ZohoDeal[]> {
   if (dealsCache && Date.now() < dealsCache.expiry) return dealsCache.data;
-  const all: ZohoDeal[] = [];
-  let page = 1, more = true;
-  while (more && page <= 10) {
-    const data = await zohoFetch(`/crm/v6/Deals/search?criteria=(Owner.name:equals:James Rodger)&fields=${DEAL_FIELDS}&per_page=200&page=${page}`);
-    const deals = (data.data as ZohoDeal[] | undefined) || [];
-    all.push(...deals);
-    more = !!(data.info as { more_records?: boolean } | undefined)?.more_records;
-    page++;
-  }
-  console.log(`[Zoho] Fetched ${all.length} deals (cached 5m)`);
-  dealsCache = { data: all, expiry: Date.now() + CACHE_TTL };
-  return all;
+  return loadingDeals ??= ownerRecords<ZohoDeal>('Deals', DEAL_FIELDS).then(data => {
+    dealsCache = { data, expiry: Date.now() + CACHE_TTL };
+    return data;
+  }).finally(() => { loadingDeals = undefined; });
 }
 
 // --- Month filtering helpers ---
@@ -409,15 +420,28 @@ export async function addNoteToLead(leadId: string, title: string, content: stri
   }
 }
 
+// A refund is still a historical order. A non-order is only a CRM match.
+export function isOrder(deal: ZohoDeal): boolean {
+  return deal.Stage !== 'Customers Not Ordered';
+}
+
 export function buildEmailMaps(leads: ZohoLead[], deals: ZohoDeal[]): {
   leadsByEmail: Map<string, ZohoLead>;
   dealsByEmail: Map<string, ZohoDeal>;
+  ordersByEmail: Map<string, ZohoDeal>;
 } {
-  const leadsByEmail = new Map<string, ZohoLead>();
-  leads.forEach(l => { if (l.Email) leadsByEmail.set(l.Email.toLowerCase(), l); });
-  const dealsByEmail = new Map<string, ZohoDeal>();
-  deals.forEach(d => { if (d.Email) dealsByEmail.set(d.Email.toLowerCase(), d); });
-  return { leadsByEmail, dealsByEmail };
+  return { leadsByEmail: latestByEmail(leads), dealsByEmail: latestByEmail(deals), ordersByEmail: latestByEmail(deals.filter(isOrder)) };
+}
+
+export function latestByEmail<T extends ZohoLead | ZohoDeal>(records: T[]) {
+  const map = new Map<string, T>();
+  for (const row of records) {
+    const key = row.Email?.trim().toLowerCase();
+    if (!key) continue;
+    const previous = map.get(key);
+    if (!previous || Date.parse(row.Created_Time) > Date.parse(previous.Created_Time)) map.set(key, row);
+  }
+  return map;
 }
 
 // --- Phone lookup (ops: fill in missing customer phone numbers) ---

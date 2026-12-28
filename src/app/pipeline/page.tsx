@@ -35,9 +35,8 @@ function getMonthOptions() {
   return opts;
 }
 
-const PRE_STAGES = ['Registered', 'First Contact Made', 'Virtual Demo Booked', 'Virtual Demo Completed'];
+import { ACTIVE_LEAD_STAGES as PRE_STAGES, ACTIVE_ORDER_STAGES as POST_STAGES } from '@/lib/crm-stages';
 const PROBLEM_STAGES = ['No Contact', 'No Show'];
-const POST_STAGES = ['Awaiting Measurements', 'Measurements Final Checks', 'Measurement Issues', 'In Manufacturing', 'Order Assembled', 'Order Ready to Send', 'Address Confirmed'];
 
 export default function PipelinePage() {
   const months = useMemo(() => getMonthOptions(), []);
@@ -47,18 +46,23 @@ export default function PipelinePage() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [drilldown, setDrilldown] = useState<'completed' | 'noshow' | null>(null);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
+    setData(null);
     const m = months[selectedMonth];
     try {
-      const res = await fetch(`/api/zoho/pipeline?year=${m.year}&month=${m.month}`);
+      const res = await fetch(`/api/zoho/pipeline?year=${m.year}&month=${m.month}`, { signal });
       const d = await res.json();
-      if (!d.error) setData(d);
+      if (!signal.aborted && res.ok && !d.error) setData(d);
     } catch { /* handled */ }
-    finally { setLoading(false); }
+    finally { if (!signal.aborted) setLoading(false); }
   }, [selectedMonth, months]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    const controller = new AbortController();
+    loadData(controller.signal);
+    return () => controller.abort();
+  }, [loadData]);
 
   function stageCount(stage: string): number {
     return data?.activePipeline?.[stage]?.count || 0;
@@ -81,7 +85,7 @@ export default function PipelinePage() {
           </div>
         </button>
         {isOpen && stageData && stageData.leads.length > 0 && (
-          <div className="mt-1 ml-4 mb-2 space-y-1">
+          <div className="mt-1 ml-4 mb-2 space-y-1 max-h-80 overflow-y-auto">
             {stageData.leads.map((l, i) => (
               <div key={i} className="flex items-center gap-2 py-1.5 text-xs border-b border-[#1A1A1A]/40 last:border-0">
                 <span className="text-white flex-1 truncate">{l.name}</span>

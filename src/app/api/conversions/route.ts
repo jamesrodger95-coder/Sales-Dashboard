@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchCalendarEvents, isSalesCall, extractLeadName, getExternalAttendeeEmail, extractPhone, extractCountry, detectBookingPlatform } from '@/lib/google-calendar';
-import { fetchAllJamesDeals, fetchAllJamesLeads, isZohoConfigured, getDealValue, getLeadPhone, searchLeadByEmail, searchDealByEmail, ZohoLead, ZohoDeal } from '@/lib/zoho-client';
+import { isOrder, buildEmailMaps, fetchAllJamesDeals, fetchAllJamesLeads, isZohoConfigured, getDealValue, getLeadPhone, searchLeadByEmail, searchDealByEmail, ZohoLead, ZohoDeal } from '@/lib/zoho-client';
 
 type Status = 'ordered' | 'demo_done' | 'no_show' | 'gone_cold' | 'in_pipeline' | 'direct_booking' | 'pending';
 type ClassifyResult = { status: Status; stage: string | null; value: number | null; dealName: string | null };
@@ -9,7 +9,7 @@ type ClassifyResult = { status: Status; stage: string | null; value: number | nu
 // Pure classifier: given a lead + deal (or null), return the status. Used both
 // for the bulk-cache pass and the live re-check pass.
 const classifyMatch = (lead: ZohoLead | null, deal: ZohoDeal | null): ClassifyResult | null => {
-  if (deal) return { status: 'ordered', stage: deal.Stage, value: getDealValue(deal), dealName: deal.Deal_Name };
+  if (deal && isOrder(deal)) return { status: 'ordered', stage: deal.Stage, value: getDealValue(deal), dealName: deal.Deal_Name };
   if (lead) {
     const s = lead.Status;
     if (s === 'Purchased') return { status: 'ordered', stage: 'Purchased', value: null, dealName: null };
@@ -18,6 +18,7 @@ const classifyMatch = (lead: ZohoLead | null, deal: ZohoDeal | null): ClassifyRe
     if (s === 'No Contact From Customer' || s === 'No Contact' || s === 'No Contact -') return { status: 'gone_cold', stage: s, value: null, dealName: null };
     return { status: 'in_pipeline', stage: s || 'Registered', value: null, dealName: null };
   }
+  if (deal) return { status: 'in_pipeline', stage: deal.Stage, value: null, dealName: deal.Deal_Name };
   return null;
 };
 
@@ -51,10 +52,9 @@ export async function GET(request: NextRequest) {
     }
 
     const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-    const leadMap = new Map<string, ZohoLead>();
-    leads.forEach(l => { if (l.Email) leadMap.set(l.Email.toLowerCase(), l); });
-    const dealMap = new Map<string, ZohoDeal>();
-    deals.forEach(d => { if (d.Email) dealMap.set(d.Email.toLowerCase(), d); });
+    const { leadsByEmail: leadMap, dealsByEmail: dealMap, ordersByEmail } = buildEmailMaps(leads, deals);
+
+    ordersByEmail.forEach((order, email) => dealMap.set(email, order));
 
     // STEP 2: Classify every call (counts done after live re-check below)
     const records = calls.map(e => {

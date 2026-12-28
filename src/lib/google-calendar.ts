@@ -36,7 +36,6 @@ async function getAccessToken(): Promise<string> {
 
     cachedAccessToken = data.access_token;
     tokenExpiry = Date.now() + (data.expires_in - 60) * 1000;
-    console.log('[Calendar] Got access token:', data.access_token?.substring(0, 20) + '...');
     return data.access_token;
   })();
 
@@ -305,9 +304,20 @@ export async function fetchCalendarEvents(
   const params = new URLSearchParams({
     timeMin, timeMax, maxResults: '500', singleEvents: 'true', orderBy: 'startTime',
   });
-  const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`;
-  console.log(`[Calendar] Fetching events: ${timeMin} to ${timeMax}`);
+  const items: GCalEvent[] = [];
+  const tokens = new Set<string>();
+  while (true) {
+    const page = await fetchCalendarPage(params);
+    items.push(...(page.items || []));
+    if (!page.nextPageToken) return parseEvents(items);
+    if (tokens.has(page.nextPageToken)) throw new Error('Repeated Calendar page token');
+    tokens.add(page.nextPageToken);
+    params.set('pageToken', page.nextPageToken);
+  }
+}
 
+async function fetchCalendarPage(params: URLSearchParams): Promise<{ items?: GCalEvent[]; nextPageToken?: string }> {
+  const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`;
   // Try with current token, retry once with fresh token on 401
   for (let attempt = 0; attempt < 2; attempt++) {
     const accessToken = await getAccessToken();
@@ -330,7 +340,7 @@ export async function fetchCalendarEvents(
       throw new Error(`Calendar API: ${data.error.message || data.error}`);
     }
 
-    return parseEvents(data.items || []);
+    return data;
   }
 
   throw new Error('Calendar API: failed after retry');
