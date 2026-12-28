@@ -173,11 +173,8 @@ export default function PipelinePage() {
           {drilldown === 'completed' && data.completedDemos && (
             <>
               <div className="px-4 py-2 border-b border-[#1A1A1A] text-[11px] text-dim flex flex-wrap gap-x-4 gap-y-1">
-                <span>Calendar events: <span className="text-muted">{data.completedDemos.debug.calendarTotalInMonth}</span></span>
-                <span>Past sales calls: <span className="text-muted">{data.completedDemos.debug.pastSalesCalls}</span></span>
-                <span>− No shows: <span className="text-danger">{data.completedDemos.debug.noShows}</span></span>
-                <span>− Cancellations: <span className="text-warning">{data.completedDemos.debug.cancellations}</span></span>
-                <span>+ Zoho-only VDC: <span className="text-muted">{data.completedDemos.debug.fromZohoVDCOnly}</span></span>
+                <span>Matched orders: <span className="text-muted">{data.completedDemos.debug.ordered}</span></span>
+                <span>+ Demo completed: <span className="text-muted">{data.completedDemos.debug.demoDone}</span></span>
                 <span className="ml-auto text-white">= {data.completedDemos.count}</span>
               </div>
               <div className="max-h-96 overflow-y-auto">
@@ -275,10 +272,10 @@ export default function PipelinePage() {
       {data.directBookings.length > 0 && (
         <div className="mb-8">
           <h2 className="text-[11px] font-medium uppercase tracking-[0.15em] text-[#555] pb-3 border-b border-[#1A1A1A] mb-3">
-            Direct Bookings — Not in CRM ({data.directBookingCount})
+            Direct Bookings — No matching CRM record ({data.directBookingCount})
           </h2>
           <div className="rounded-2xl border border-warning/20 bg-surface p-4">
-            <p className="text-xs text-warning mb-3">{data.directBookingCount} people booked demos via Calendly but are not in Zoho CRM</p>
+            <p className="text-xs text-warning mb-3">{data.directBookingCount} bookings have no match in the selected Zoho records</p>
             <div className="space-y-1.5">
               {data.directBookings.slice(0, 10).map((b, i) => (
                 <div key={i} className="flex items-center gap-3 text-xs py-1.5 border-b border-[#1A1A1A]/40 last:border-0">

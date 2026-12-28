@@ -68,3 +68,64 @@ test('pipeline reflects active prescription stages and recent leads only', () =>
   assert.equal(counts.activeLeads, 3);
   assert.equal(counts.leadStages['No Show'], 1);
 });
+
+test('only approved event and owner combinations qualify for sales', () => {
+  const { category, james, priyam, box } = require(join(out, 'sales-scope.js'));
+  for (const event of ['Virtual Demo', 'Remote Measurement', 'eCommerce WearLoupes','eCommerce WearLoupes Measurement Box',null,'']) {
+    assert.equal(category(james,event),null);
+    assert.equal(category(priyam,event),null);
+  }
+  assert.equal(category(james,box),'Core e-commerce');
+  assert.equal(category(james,'eCommerce'),'Core e-commerce');
+  assert.equal(category(james,'MagniFlex Upgrade'),'Upgrades');
+  assert.equal(category(james,'Black Friday'),'Promotions');
+  assert.equal(category(priyam,box),'Passive sales');
+  for (const e of ['eCommerce','MagniFlex Upgrade','Black Friday',box+' ']) assert.equal(category(priyam,e),null);
+  assert.equal(category('someone else',box),null);
+});
+
+test('live sales retrieval requests Event, rejects fuzzy matches and never caches half a sync', async t => {
+  const { james, priyam, box } = require(join(out, 'sales-scope.js'));
+  let fail = true;
+  const row = (id, owner, Event, Stage = 'Customer Happy') => ({id, Owner:{id:owner}, Event, Stage});
+  t.mock.method(global, 'fetch', async url => {
+    if (url.includes('/oauth/')) return Response.json({ access_token: 'fixture' });
+    const params = new URL(url).searchParams;
+    const criteria = params.get('criteria');
+    assert.ok(params.get('fields').split(',').includes('Event'));
+    const passive = criteria.includes('Owner:equals:' + priyam);
+    if (passive) {
+      assert.ok(criteria.includes('Event:equals:' + box));
+      if (fail) return new Response(null, {status: 429});
+    } else assert.ok(criteria.includes('Owner:equals:' + james));
+    const data = passive ?
+      [row('a',priyam,box),row('b',priyam,box+' '),row('c',priyam,'eCommerce')] :
+      [row('d',james,'Black Friday'),row('e',james,'eCommerce','Customers Not Ordered'),row('f',james,'Remote Measurement')];
+    return Response.json({ data, info: {more_records:false} });
+  });
+  crm.clearZohoCache();
+  await assert.rejects(crm.fetchAllJamesDeals(), /429/);
+  fail = false;
+  const deals = await crm.fetchAllJamesDeals();
+  assert.deepEqual(deals.map(d => d.id).sort(), ['a','d','e']);
+  assert.equal(await crm.fetchAllJamesDeals(),deals);
+  assert.deepEqual(crm.orderBreakdown(deals), {'Core e-commerce':0, Upgrades:0, Promotions:1, 'Passive sales':1});
+});
+
+test('booking outcomes count elapsed calendar calls and require a qualifying order', () => {
+  const now = new Date('2026-04-11');
+  const leads = ['Purchased','Demo Completed','No Show','Purchased','Virtual Demo Completed']
+    .map((Status,i) => ({Email:i+'@example.test', Status}));
+  const maps = crm.buildEmailMaps(leads, [
+    {Email:leads[0].Email, Stage:'In Manufacturing'},
+    {Email:leads[3].Email, Stage:'Customers Not Ordered'},
+  ]);
+  const call = (i,date = '2026-04-10T01:00:00Z') => ({
+    summary: 'Demo', start:date, end:date, attendees:[{email:i+'@example.test'}],
+  });
+  const stats = engine.bookingSummary([call(0),call(1),call(2),call(3),call(0,'2026-04-12T12:00:00Z'),call(5)],maps,now);
+  assert.deepEqual(stats.records.map(r => r.status), ['ordered','demo_done','no_show','pending','pending','direct_booking']);
+  assert.equal(stats.showedUp, 2);
+  assert.equal(stats.convRate, 50);
+  assert.equal(stats.noShowItems.length, 1);
+});

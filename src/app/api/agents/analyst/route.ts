@@ -2,9 +2,9 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 import { NextResponse } from 'next/server';
-import { fetchCalendarEvents, isSalesCall, extractLeadName, getExternalAttendeeEmail, extractPhone, extractCountry, extractMeetingNotes, detectBookingPlatform, hasPrepNotes } from '@/lib/google-calendar';
-import { fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, isOrder, buildEmailMaps, isInMonth } from '@/lib/zoho-client';
-import { getAttentionNeeded, getManufacturingSummary, getConversionStats } from '@/lib/data-engine';
+import { fetchCalendarEvents, isSalesCall, extractLeadName, extractPhone, extractCountry, extractMeetingNotes, detectBookingPlatform, hasPrepNotes } from '@/lib/google-calendar';
+import { fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, isOrder, buildEmailMaps, ACTIVE_ORDER_STAGES, isInMonth } from '@/lib/zoho-client';
+import { getAttentionNeeded, getManufacturingSummary, bookingSummary } from '@/lib/data-engine';
 
 // In-memory cache
 let cachedReport: { date: string; data: Record<string, unknown>; generatedAt: string } | null = null;
@@ -58,7 +58,7 @@ export async function POST() {
     if (isZohoConfigured()) {
       try {
         const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-        const { leadsByEmail, dealsByEmail, ordersByEmail } = buildEmailMaps(leads, deals);
+        const maps = buildEmailMaps(leads, deals);
         zohoConnected = true;
 
         console.log(`[Analyst] Zoho: ${leads.length} leads, ${deals.length} deals`);
@@ -69,19 +69,15 @@ export async function POST() {
         recentLeads.forEach(l => { const s = l.Status || 'No Status'; stages[s] = (stages[s] || 0) + 1; });
 
         // Active deals
-        const activeStages = ['Awaiting Measurements', 'Measurements Final Checks', 'Measurement Issues', 'In Manufacturing', 'Order Assembled'];
+        const activeStages = ACTIVE_ORDER_STAGES;
         const activeDealCounts: Record<string, number> = {};
         deals.filter(d => activeStages.includes(d.Stage)).forEach(d => { activeDealCounts[d.Stage] = (activeDealCounts[d.Stage] || 0) + 1; });
 
         // Shared data engine — same logic as dashboard, pipeline, chatbot
         const ordersThisMonth = deals.filter(d => isOrder(d) && isInMonth(d.Created_Time, now.getFullYear(), now.getMonth())).length;
-        const calEmails = monthCalls.map(e => ({ email: getExternalAttendeeEmail(e) }));
-        const conv = getConversionStats(calEmails, leadsByEmail, ordersByEmail);
-        const directCount = monthCalls.filter(e => {
-          const email = getExternalAttendeeEmail(e).toLowerCase();
-          return email && !leadsByEmail.has(email) && !dealsByEmail.has(email);
-        }).length;
-        conversionSummary = `Conversion: ${conv.convRate}% (${conv.ordered} ordered from ${conv.showedUp} demos). Direct bookings (no CRM): ${directCount} of ${monthCalls.length} (${Math.round(directCount / Math.max(monthCalls.length, 1) * 100)}%)`;
+        const conv = bookingSummary(monthCalls, maps);
+        const directCount = conv.records.filter(r => !r.matched).length;
+        conversionSummary = `Conversion: ${conv.convRate}% (${conv.ordered} ordered from ${conv.showedUp} demos). Unmatched bookings: ${directCount} of ${monthCalls.length} (${Math.round(directCount / Math.max(monthCalls.length, 1) * 100)}%)`;
 
         // Follow-up items from shared data engine
         const attention = getAttentionNeeded(leads, deals);

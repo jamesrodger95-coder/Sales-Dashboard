@@ -1,3 +1,4 @@
+import { orderBreakdown } from '@/lib/zoho-client';
 import { NextResponse } from 'next/server';
 import {
   CalendarEvent, fetchCalendarEvents, isSalesCall, isCancelled,
@@ -149,21 +150,20 @@ export async function GET() {
   let zoho = null;
   try {
     const { isZohoConfigured, fetchAllJamesDeals, fetchAllJamesLeads, buildEmailMaps, isOrder } = await import('@/lib/zoho-client');
-    const { getAttentionNeeded, getPipelineCounts, getConversionStats, getManufacturingSummary } = await import('@/lib/data-engine');
+    const { getAttentionNeeded, getPipelineCounts, bookingSummary, getManufacturingSummary } = await import('@/lib/data-engine');
     if (isZohoConfigured()) {
       const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-      const { leadsByEmail, ordersByEmail } = buildEmailMaps(leads, deals);
+      const maps = buildEmailMaps(leads, deals);
 
       const pipeline = getPipelineCounts(leads, deals);
       const attention = getAttentionNeeded(leads, deals);
-      const calEmails = monthlySalesCalls.map(e => ({ email: getExternalAttendeeEmail(e) }));
-      const conv = getConversionStats(calEmails, leadsByEmail, ordersByEmail);
+      const conv = bookingSummary(monthlySalesCalls, maps);
       const mfg = getManufacturingSummary(deals);
 
-      const ordersThisMonth = deals.filter(d => {
+      const monthOrders = deals.filter(d => {
         const created = new Date(d.Created_Time);
         return isOrder(d) && created >= monthStart && created <= monthEnd;
-      }).length;
+      });
 
       zoho = {
         connected: true,
@@ -177,7 +177,8 @@ export async function GET() {
         leadSummary: pipeline.leadStages,
         dealSummary: pipeline.dealStages,
         manufacturing: { total: mfg.total, onTrack: mfg.onTrack, approaching: mfg.approaching, overdue: mfg.overdue },
-        ordersThisMonth,
+        ordersThisMonth: monthOrders.length,
+        orderBreakdown: orderBreakdown(monthOrders),
       };
       console.log(`[Dashboard] Zoho: ${leads.length} leads, ${deals.length} deals, $${Math.round(pipeline.activePipelineValue)} active, ${conv.convRate}% conversion, ${attention.length} attention items`);
     } else {

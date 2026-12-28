@@ -1,4 +1,5 @@
 // Zoho CRM API client — verified field names and stages
+import { category, james, priyam, box } from './sales-scope';
 
 let cachedToken: string | null = null;
 let tokenExpiry = 0;
@@ -97,6 +98,7 @@ export interface ZohoLead {
 
 export interface ZohoDeal {
   id: string;
+  Event?: string | null;
   Deal_Name: string;
   Stage: string;
   Email: string | null;
@@ -159,14 +161,14 @@ export function clearZohoCache() { leadsCache = null; dealsCache = null; }
 // --- Fetch functions ---
 
 const LEAD_FIELDS = 'Full_Name,Email,Mobile,Phone,Status,Lead_Source,Country,City,Created_Time,Modified_Time,Owner';
-const DEAL_FIELDS = 'Deal_Name,Stage,Email,Phone,Country,Total_Order_Value,Contact_Name,Pipeline,Refractive_Magnification,Lighting_Selection,Loupes_Type,Payment_Authorisation_Date,Delivery_Window,Created_Time,Modified_Time,Owner';
+const DEAL_FIELDS = 'Event,Deal_Name,Stage,Email,Phone,Country,Total_Order_Value,Contact_Name,Pipeline,Refractive_Magnification,Lighting_Selection,Loupes_Type,Payment_Authorisation_Date,Delivery_Window,Created_Time,Modified_Time,Owner';
 
 // Search has a finite result window. Use disjoint creation dates, splitting
 // busy intervals before reaching the API limit. Never cache a partial result.
-async function ownerRecords<T extends ZohoLead | ZohoDeal>(module: 'Leads' | 'Deals', fields: string): Promise<T[]> {
+async function ownerRecords<T extends ZohoLead | ZohoDeal>(module: 'Leads' | 'Deals', fields: string, scope = '(Owner.name:equals:James Rodger)'): Promise<T[]> {
   const stamp = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000Z', '+00:00');
   async function interval(from: number, to: number): Promise<T[]> {
-    const criteria = `((Owner.name:equals:James Rodger)and((Created_Time:greater_equal:${stamp(from)})and(Created_Time:less_than:${stamp(to)})))`;
+    const criteria = `(${scope}and((Created_Time:greater_equal:${stamp(from)})and(Created_Time:less_than:${stamp(to)})))`;
     const rows: T[] = [];
     for (let page = 1; page <= 9; page++) {
       const params = new URLSearchParams({ criteria, fields, per_page: '200', page: String(page) });
@@ -207,7 +209,11 @@ export async function fetchAllJamesLeads(): Promise<ZohoLead[]> {
 
 export async function fetchAllJamesDeals(): Promise<ZohoDeal[]> {
   if (dealsCache && Date.now() < dealsCache.expiry) return dealsCache.data;
-  return loadingDeals ??= ownerRecords<ZohoDeal>('Deals', DEAL_FIELDS).then(data => {
+  return loadingDeals ??= Promise.all([
+    ownerRecords<ZohoDeal>('Deals', DEAL_FIELDS, `(Owner:equals:${james})`),
+    ownerRecords<ZohoDeal>('Deals', DEAL_FIELDS, `((Owner:equals:${priyam})and(Event:equals:${box}))`),
+  ]).then(groups => {
+    const data = Array.from(new Map(groups.flat().filter(d => category(d.Owner?.id, d.Event)).map(d => [d.id, d])).values());
     dealsCache = { data, expiry: Date.now() + CACHE_TTL };
     return data;
   }).finally(() => { loadingDeals = undefined; });
@@ -304,8 +310,7 @@ export function matchEmailToCrm(
   // Check deals first (they ordered)
   const deal = dealsByEmail.get(e);
   if (deal) {
-    const cat = categorizeDealStage(deal.Stage);
-    if (['shipped', 'post_delivery', 'ready'].includes(cat)) {
+    if (isOrder(deal)) {
       return { status: 'ordered', stage: deal.Stage, value: getDealValue(deal) };
     }
     return { status: 'in_pipeline', stage: deal.Stage, value: getDealValue(deal) };
@@ -315,7 +320,7 @@ export function matchEmailToCrm(
   const lead = leadsByEmail.get(e);
   if (lead) {
     const cat = categorizeLeadStatus(lead.Status);
-    if (cat === 'purchased') return { status: 'ordered', stage: 'Purchased', value: null };
+    if (cat === 'purchased') return { status: 'pending', stage: null, value: null };
     if (cat === 'demo_done') return { status: 'demo_done', stage: lead.Status, value: null };
     if (cat === 'no_show') return { status: 'no_show', stage: 'No Show', value: null };
     if (cat === 'gone_cold') return { status: 'gone_cold', stage: lead.Status, value: null };
@@ -380,7 +385,7 @@ export async function searchDealByEmail(email: string): Promise<ZohoDeal | null>
   if (!email) return null;
   try {
     const data = await zohoFetch(`/crm/v6/Deals/search?email=${encodeURIComponent(email)}&fields=${DEAL_FIELDS}`);
-    const matches = (data.data as ZohoDeal[] | undefined) || [];
+    const matches = ((data.data as ZohoDeal[] | undefined) || []).filter(d => category(d.Owner?.id, d.Event));
     return matches[0] || null;
   } catch (err) {
     console.error('[Zoho] searchDealByEmail failed:', err);
@@ -423,6 +428,15 @@ export async function addNoteToLead(leadId: string, title: string, content: stri
 // A refund is still a historical order. A non-order is only a CRM match.
 export function isOrder(deal: ZohoDeal): boolean {
   return deal.Stage !== 'Customers Not Ordered';
+}
+
+export function orderBreakdown(deals: ZohoDeal[]) {
+  const counts = { 'Core e-commerce': 0, 'Upgrades': 0, 'Promotions': 0, 'Passive sales': 0 };
+  for (const deal of deals) {
+    const group = category(deal.Owner?.id, deal.Event);
+    if (group && isOrder(deal)) counts[group]++;
+  }
+  return counts;
 }
 
 export function buildEmailMaps(leads: ZohoLead[], deals: ZohoDeal[]): {
