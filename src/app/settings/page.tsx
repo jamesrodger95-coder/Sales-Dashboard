@@ -56,7 +56,12 @@ export default function SettingsPage() {
 
   return (
     <div className="px-5 py-6 max-w-[700px] mx-auto">
-      <h1 className="text-lg font-semibold text-white mb-6">Settings</h1>
+      <div className="flex items-center justify-between mb-6">
+        <h1 className="text-lg font-semibold text-white">Settings</h1>
+        <form action="/api/session" method="post">
+          <button name="action" value="logout" className="text-sm text-muted hover:text-white">Sign out</button>
+        </form>
+      </div>
 
       <div className="space-y-6">
         <div>

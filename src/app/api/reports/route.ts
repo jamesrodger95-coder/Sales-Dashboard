@@ -4,10 +4,10 @@ import {
   fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, isOrder,
   getDealValue, getLeadPhone, buildEmailMaps,
   isInMonth,
-  DEAL_SHIPPED, DEAL_POST_DELIVERY, DEAL_READY,
+  DEAL_SHIPPED, DEAL_POST_DELIVERY, LEAD_GONE_COLD,
 } from '@/lib/zoho-client';
-import { fetchCalendarEvents, isSalesCall, extractLeadName, getExternalAttendeeEmail } from '@/lib/google-calendar';
-import { getCompletedDemos } from '@/lib/data-engine';
+import { fetchCalendarEvents, isSalesCall } from '@/lib/google-calendar';
+import { bookingSummary } from '@/lib/data-engine';
 
 function daysSince(dateStr: string): number {
   return Math.floor((Date.now() - new Date(dateStr).getTime()) / 86400000);
@@ -16,7 +16,7 @@ function daysSince(dateStr: string): number {
 function monthRange(year: number, month: number): { start: Date; end: Date } {
   return {
     start: new Date(year, month, 1),
-    end: new Date(year, month + 1, 0, 23, 59, 59),
+    end: new Date(year, month + 1, 1),
   };
 }
 
@@ -38,16 +38,14 @@ export async function GET(request: NextRequest) {
     // Fetch all data (cached)
     const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
 
-    // Calendar data for the month
-    const calEvents = await fetchCalendarEvents(mStart.toISOString(), mEnd.toISOString());
-    const salesCalls = calEvents.filter(isSalesCall);
-
-    // Email maps for cross-referencing
-    const { leadsByEmail, ordersByEmail } = buildEmailMaps(leads, deals);
-
-    // Helper: leads entering a status this month (by Modified_Time)
-    const leadsInStatusThisMonth = (status: string) =>
-      leads.filter(l => l.Status === status && isInMonth(l.Modified_Time, year, month));
+    // Use the same calendar cohorts for the selected month and the trend lines.
+    const trendStart = new Date(year, month - 5, 1);
+    const calEvents = await fetchCalendarEvents(trendStart.toISOString(), mEnd.toISOString());
+    const allCalls = calEvents.filter(isSalesCall);
+    const maps = buildEmailMaps(leads, deals);
+    const monthly = (y: number, m: number) => bookingSummary(allCalls.filter(e => isInMonth(e.start, y, m)), maps, now);
+    const completed = monthly(year, month);
+    const salesCalls = completed.records;
 
     // Helper: leads currently at a status (regardless of when)
     const leadsCurrentlyAt = (statuses: string[]) =>
@@ -95,35 +93,22 @@ export async function GET(request: NextRequest) {
         })),
     };
 
-    // === REPORT 2: Virtual Demos Booked (CRM + Calendar combined) ===
-    const crmVDB = leadsInStatusThisMonth('Virtual Demo Booked');
-    const calBookings = salesCalls.map(e => ({
-      name: extractLeadName(e), email: getExternalAttendeeEmail(e), date: e.start,
-    }));
-    // Deduplicate by email
-    const crmEmails = new Set(crmVDB.map(l => l.Email?.toLowerCase()).filter(Boolean));
-    const directBookings = calBookings.filter(b => b.email && !crmEmails.has(b.email.toLowerCase()) && !leadsByEmail.has(b.email.toLowerCase()));
-
+    // Count each booking once, even if the customer's current CRM status has changed.
+    const crmData = salesCalls.filter(r => r.matched).map(r => ({ ...r, source: 'CRM' }));
+    const directData = salesCalls.filter(r => !r.matched).map(r => ({ ...r, source: 'Direct' }));
     const report2 = {
       title: 'Demos Booked',
       type: 'monthly' as const,
-      crmCount: crmVDB.length,
-      directCount: directBookings.length,
-      totalCount: crmVDB.length + directBookings.length,
+      crmCount: crmData.length,
+      directCount: directData.length,
+      totalCount: salesCalls.length,
       calendarTotal: salesCalls.length,
-      crmData: crmVDB.map(l => ({
-        name: l.Full_Name, email: l.Email, phone: getLeadPhone(l),
-        country: l.Country, date: l.Modified_Time, source: 'CRM' as const,
-      })),
-      directData: directBookings.map(b => ({
-        name: b.name, email: b.email, phone: null as string | null,
-        country: null as string | null, date: b.date, source: 'Direct' as const,
-      })),
+      crmData, directData,
     };
 
     // === REPORT 3: No Contact Leads ===
-    const noContactThisMonth = leadsInStatusThisMonth('No Contact From Customer');
-    const allNoContact = leadsCurrentlyAt(['No Contact From Customer', 'No Contact', 'No Contact -']);
+    const allNoContact = leadsCurrentlyAt(LEAD_GONE_COLD);
+    const noContactThisMonth = allNoContact.filter(l => isInMonth(l.Modified_Time, year, month));
 
     const report3 = {
       title: 'No Contact Leads',
@@ -139,16 +124,14 @@ export async function GET(request: NextRequest) {
     };
 
     // === REPORT 4: Demos Completed ===
-    // Calendar past (sales calls, not cancelled, not no-show) + Zoho VDC moves this month, dedup by email.
-    const completed = getCompletedDemos(calEvents, leads, ordersByEmail, year, month, now);
     const allVDC = leadsCurrentlyAt(['Virtual Demo Completed', 'Demo Completed']); // legacy snapshot for reference
 
-    console.log(`[Reports] ${monthLabel} demos completed = ${completed.count}`, completed.debug);
+    console.log(`[Reports] ${monthLabel} demos completed = ${completed.showedUp}`, completed.debug);
 
     const report4 = {
       title: 'Demos Completed',
       type: 'monthly' as const,
-      thisMonthCount: completed.count,
+      thisMonthCount: completed.showedUp,
       totalPending: allVDC.length,
       debug: completed.debug,
       data: completed.items.map(it => {
@@ -158,37 +141,23 @@ export async function GET(request: NextRequest) {
           country: it.country, demoDate: it.date, daysSinceDemo: days,
           hasOrder: it.hasOrder,
           orderStage: it.status,
-          orderValue: null,
+          orderValue: it.value,
           source: it.source,
           urgency: it.hasOrder ? 'ordered' : days > 14 ? 'at_risk' : days > 7 ? 'follow_up' : 'ok',
         };
       }),
     };
 
-    // Conversion rate over THIS MONTH's completed demos
-    const vdcWithOrder = report4.data.filter(d => d.hasOrder).length;
-    const demoToOrderRate = completed.count > 0 ? Math.round((vdcWithOrder / completed.count) * 100) : 0;
-
-    // === REPORT 5: No Shows (moved to No Show this month) ===
-    const noShowsThisMonth = leadsInStatusThisMonth('No Show');
-    const allNoShows = leadsCurrentlyAt(['No Show']);
-
+    const demoToOrderRate = completed.convRate;
     const report5 = {
       title: 'No Shows',
       type: 'monthly' as const,
-      thisMonthCount: noShowsThisMonth.length,
-      totalCount: allNoShows.length,
-      noShowRate: salesCalls.length > 0 ? Math.round((noShowsThisMonth.length / salesCalls.length) * 100) : 0,
-      data: noShowsThisMonth.map(l => {
-        const email = l.Email?.toLowerCase() || '';
-        // Check if rebooked (has a VDB or calendar event after the no-show)
-        const hasRebook = email ? (leadsByEmail.get(email)?.Status === 'Virtual Demo Booked') : false;
-        return {
-          name: l.Full_Name, email: l.Email, phone: getLeadPhone(l),
-          country: l.Country, noShowDate: l.Modified_Time, daysSince: daysSince(l.Modified_Time),
-          rebooked: hasRebook,
-        };
-      }),
+      thisMonthCount: completed.noShowItems.length,
+      totalCount: leadsCurrentlyAt(['No Show']).length,
+      noShowRate: salesCalls.length ? Math.round(100 * completed.noShowItems.length / salesCalls.length) : 0,
+      data: completed.noShowItems.map(r => ({
+        ...r, noShowDate: r.date, daysSince: daysSince(r.date),
+      })),
     };
 
     // === REPORT 6: Awaiting Measurements ===
@@ -232,7 +201,7 @@ export async function GET(request: NextRequest) {
     const addressConfirmed = dealsCurrentlyAt(['Address Confirmed']);
     const measurementIssues = dealsCurrentlyAt(['Measurement Issues']);
 
-    const allInProcess = [...inManufacturing, ...assembled, ...readyToSend, ...addressConfirmed];
+    const allInProcess = [...inManufacturing, ...assembled, ...readyToSend, ...addressConfirmed, ...measurementIssues];
     const report8 = {
       title: 'Orders In Process',
       type: 'snapshot' as const,
@@ -255,12 +224,12 @@ export async function GET(request: NextRequest) {
     };
 
     // === REPORT 9: Orders Dispatched ===
-    const dispatchedThisMonth = dealsInStageThisMonth([...DEAL_SHIPPED, ...DEAL_POST_DELIVERY, ...DEAL_READY]);
+    const dispatchedThisMonth = dealsInStageThisMonth([...DEAL_SHIPPED, ...DEAL_POST_DELIVERY]);
     const arrivedThisMonth = dealsInStageThisMonth(['Order Arrived']);
     const dispatchedValue = dispatchedThisMonth.reduce((s, d) => s + getDealValue(d), 0);
 
     const report9 = {
-      title: 'Orders Dispatched',
+      title: 'Dispatch & Delivery Updates',
       type: 'monthly' as const,
       dispatchedCount: dispatchedThisMonth.length,
       arrivedCount: arrivedThisMonth.length,
@@ -280,10 +249,11 @@ export async function GET(request: NextRequest) {
       const tYear = i === 0 ? year : new Date(year, month - i).getFullYear();
       const tMonth = i === 0 ? month : new Date(year, month - i).getMonth();
       trends.newLeads.push(leads.filter(l => isInMonth(l.Created_Time, tYear, tMonth)).length);
-      trends.demosBooked.push(leads.filter(l => l.Status === 'Virtual Demo Booked' && isInMonth(l.Modified_Time, tYear, tMonth)).length);
-      trends.noContact.push(leads.filter(l => l.Status === 'No Contact From Customer' && isInMonth(l.Modified_Time, tYear, tMonth)).length);
-      trends.demosCompleted.push(leads.filter(l => (l.Status === 'Virtual Demo Completed' || l.Status === 'Demo Completed') && isInMonth(l.Modified_Time, tYear, tMonth)).length);
-      trends.noShows.push(leads.filter(l => l.Status === 'No Show' && isInMonth(l.Modified_Time, tYear, tMonth)).length);
+      const cohort = i === 0 ? completed : monthly(tYear, tMonth);
+      trends.demosBooked.push(cohort.records.length);
+      trends.noContact.push(allNoContact.filter(l => isInMonth(l.Modified_Time, tYear, tMonth)).length);
+      trends.demosCompleted.push(cohort.showedUp);
+      trends.noShows.push(cohort.noShowItems.length);
       trends.ordersCreated.push(deals.filter(d => isOrder(d) && isInMonth(d.Created_Time, tYear, tMonth)).length);
       trends.dispatched.push(deals.filter(d => [...DEAL_SHIPPED, ...DEAL_POST_DELIVERY].includes(d.Stage) && isInMonth(d.Modified_Time, tYear, tMonth)).length);
     }

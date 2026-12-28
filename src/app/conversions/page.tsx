@@ -85,7 +85,7 @@ export default function ConversionsPage() {
           { key: 'showedUp', label: 'Showed Up', val: d?.showedUp, color: 'text-white' },
           { key: 'ordered', label: 'Ordered', val: d?.ordered, color: 'text-success' },
           { key: 'no_show', label: 'No Show', val: d?.no_show, color: 'text-danger' },
-          { key: 'direct_booking', label: 'Direct (No CRM)', val: d?.direct_booking, color: 'text-muted' },
+          { key: 'direct_booking', label: 'Unmatched', val: d?.direct_booking, color: 'text-muted' },
           { key: 'convRate', label: 'Conv. Rate', val: d ? `${d.convRate}%` : '--', color: 'text-white' },
         ].map(k => (
           <button key={k.key} onClick={() => {
@@ -150,8 +150,8 @@ export default function ConversionsPage() {
       {/* Direct bookings alert */}
       {d && d.direct_booking > 0 && (
         <div className="rounded-2xl border border-warning/20 bg-surface p-4 mb-6">
-          <p className="text-xs text-warning font-medium">{d.direct_booking} leads booked but are NOT in Zoho CRM</p>
-          <p className="text-[11px] text-dim mt-1">Booked via Calendly/Cal.com without registering. Consider adding them.</p>
+          <p className="text-xs text-warning font-medium">{d.direct_booking} bookings have no match in the selected Zoho records</p>
+          <p className="text-[11px] text-dim mt-1">Check the email and owner in Zoho before adding a lead.</p>
         </div>
       )}
 
@@ -203,7 +203,7 @@ export default function ConversionsPage() {
         <>
           <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-4">
             <div className="flex gap-1 overflow-x-auto pb-1">
-              {['all', 'ordered', 'demo_done', 'no_show', 'gone_cold', 'in_pipeline', 'direct_booking'].map(f => (
+              {['all', 'ordered', 'demo_done', 'no_show', 'gone_cold', 'in_pipeline', 'direct_booking', 'pending'].map(f => (
                 <button key={f} onClick={() => setFilter(f)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${filter === f ? 'bg-white text-black' : 'text-dim hover:text-muted'}`}>
                   {f === 'all' ? 'All' : S[f]?.label || f}

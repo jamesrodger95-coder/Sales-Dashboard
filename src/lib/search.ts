@@ -3,7 +3,7 @@
 
 import { fetchCalendarEvents, isSalesCall, extractLeadName, getExternalAttendeeEmail, extractPhone, extractCountry, extractMeetingNotes, detectBookingPlatform, hasPrepNotes } from './google-calendar';
 import { fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, isOrder, getDealValue, getLeadPhone, buildEmailMaps, isInMonth } from './zoho-client';
-import { getAttentionNeeded, getManufacturingSummary, getPipelineCounts, getConversionStats } from './data-engine';
+import { getAttentionNeeded, getManufacturingSummary, getPipelineCounts, bookingSummary } from './data-engine';
 import { readAll as readAllDebriefs, bucketByDate, isOverdue, isDueToday, magsOf, magsJoin, Debrief } from './debriefs';
 
 // ============================================================
@@ -345,11 +345,10 @@ export async function getMonthStats(year: number, month: number): Promise<string
 
   if (isZohoConfigured()) {
     const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-    const { leadsByEmail, ordersByEmail } = buildEmailMaps(leads, deals);
-    const calEmails = calls.map(e => ({ email: getExternalAttendeeEmail(e) }));
-    const conv = getConversionStats(calEmails, leadsByEmail, ordersByEmail);
+    const maps = buildEmailMaps(leads, deals);
+    const conv = bookingSummary(calls, maps);
     const newLeads = leads.filter(l => isInMonth(l.Created_Time, year, month)).length;
-    const noShows = leads.filter(l => l.Status === 'No Show' && isInMonth(l.Modified_Time, year, month)).length;
+    const noShows = conv.noShowItems.length;
     lines.push(`  New leads: ${newLeads}`);
     lines.push(`  Conversion: ${conv.convRate}% (${conv.ordered} from ${conv.showedUp} demos)`);
     lines.push(`  No-shows: ${noShows}`);

@@ -133,29 +133,9 @@ export default function BoardPage() {
       setActive(activeCards);
       setWon(wonCards);
       setLost(lostCards);
-      try {
-        localStorage.setItem('bd-board-cards', JSON.stringify({
-          active: activeCards, won: wonCards, lost: lostCards,
-          savedAt: new Date().toISOString(),
-        }));
-      } catch { /* private mode / quota — ignore */ }
-    } catch (err) {
-      console.error(err);
-      // Fall back to whatever the browser last saw
-      try {
-        const raw = localStorage.getItem('bd-board-cards');
-        if (raw) {
-          const cached = JSON.parse(raw);
-          setActive(Array.isArray(cached.active) ? cached.active : []);
-          setWon(Array.isArray(cached.won) ? cached.won : []);
-          setLost(Array.isArray(cached.lost) ? cached.lost : []);
-          setError(`Server unreachable — showing browser backup from ${cached.savedAt ? new Date(cached.savedAt).toLocaleString('en-GB') : 'earlier'}`);
-        } else {
-          setError('Could not load board.');
-        }
-      } catch {
-        setError('Could not load board.');
-      }
+      if (a.error || w.error || l.error) setError('Could not load board. Check your session and try again.');
+    } catch {
+      setError('Could not load board.');
     } finally {
       setLoading(false);
     }

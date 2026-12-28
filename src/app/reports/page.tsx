@@ -204,7 +204,7 @@ export default function ReportsPage() {
                       )}
                       {report.crmData && (report.crmData as Record<string, unknown>[]).length > 0 && (
                         <div className="mt-3 pt-3 border-t border-[#1A1A1A]">
-                          <p className="text-[10px] text-dim mb-2">CRM Bookings</p>
+                          <p className="text-[10px] text-dim mb-2">Bookings matched to Zoho</p>
                           {(report.crmData as Record<string, unknown>[]).slice(0, 10).map((row, i) => (
                             <div key={i} className="flex items-center gap-2 py-1 text-xs">
                               <span className="text-white flex-1 truncate">{String(row.name)}</span>
@@ -215,7 +215,7 @@ export default function ReportsPage() {
                       )}
                       {report.directData && (report.directData as Record<string, unknown>[]).length > 0 && (
                         <div className="mt-3 pt-3 border-t border-[#1A1A1A]">
-                          <p className="text-[10px] text-dim mb-2">Direct Bookings (not in CRM)</p>
+                          <p className="text-[10px] text-dim mb-2">Unmatched bookings</p>
                           {(report.directData as Record<string, unknown>[]).slice(0, 10).map((row, i) => (
                             <div key={i} className="flex items-center gap-2 py-1 text-xs">
                               <span className="text-white flex-1 truncate">{String(row.name)}</span>
@@ -259,10 +259,10 @@ export default function ReportsPage() {
                       </div>
                     )}
                     {report.revenueDispatched !== undefined && report.revenueDispatched > 0 && (
-                      <p className="text-[11px] text-success mt-1">${report.revenueDispatched.toLocaleString()} dispatched</p>
+                      <p className="text-[11px] text-success mt-1">${report.revenueDispatched.toLocaleString()} in updated orders</p>
                     )}
                     {report.enteredThisMonth !== undefined && (
-                      <p className="text-[11px] text-dim mt-1">{report.enteredThisMonth} entered this month</p>
+                      <p className="text-[11px] text-dim mt-1">{report.enteredThisMonth} updated this month</p>
                     )}
                   </button>
                   {isOpen && report.data && (
@@ -300,7 +300,7 @@ export default function ReportsPage() {
               { key: 'noShows', label: 'No Shows' },
               { key: 'noContact', label: 'Gone Cold' },
               { key: 'ordersCreated', label: 'Orders Created' },
-              { key: 'dispatched', label: 'Dispatched' },
+              { key: 'dispatched', label: 'Dispatch & delivery updates' },
             ].map(t => {
               const vals = data.trends[t.key] || [];
               const current = vals[vals.length - 1] || 0;

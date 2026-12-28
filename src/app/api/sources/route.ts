@@ -1,3 +1,4 @@
+import { bookingOutcome } from '@/lib/data-engine';
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchCalendarEvents, isSalesCall, getExternalAttendeeEmail, extractMeetingNotes, detectBookingPlatform, hasPrepNotes, extractCountry, extractLeadName } from '@/lib/google-calendar';
@@ -29,11 +30,11 @@ export async function GET(request: NextRequest) {
     const year = parseInt(searchParams.get('year') || String(now.getFullYear()));
     const month = parseInt(searchParams.get('month') || String(now.getMonth()));
     const mStart = new Date(year, month, 1);
-    const mEnd = new Date(year, month + 1, 0, 23, 59, 59);
+    const mEnd = new Date(year, month + 1, 1);
 
     // Calendar events for the selected month
     const events = await fetchCalendarEvents(mStart.toISOString(), mEnd.toISOString());
-    const calls = events.filter(isSalesCall);
+    const calls = events.filter(e => isSalesCall(e) && new Date(e.start) >= mStart);
 
     if (!isZohoConfigured()) {
       // Calendar-only platform analysis
@@ -47,7 +48,8 @@ export async function GET(request: NextRequest) {
 
     // Fetch Zoho data
     const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-    const { leadsByEmail: leadByEmail, ordersByEmail: dealByEmail, dealsByEmail } = buildEmailMaps(leads, deals);
+    const maps = buildEmailMaps(leads, deals);
+    const { leadsByEmail: leadByEmail, ordersByEmail: dealByEmail } = maps;
 
     // === BOOKING PLATFORM ANALYSIS ===
     const platformBreakdown: Record<string, PlatformStats> = {
@@ -71,19 +73,7 @@ export async function GET(request: NextRequest) {
       const platform = detectBookingPlatform(e);
       const email = getExternalAttendeeEmail(e).toLowerCase();
       const notes = extractMeetingNotes(e);
-      const lead = email ? leadByEmail.get(email) : undefined;
-      const deal = email ? dealByEmail.get(email) : undefined;
-
-      // Determine status
-      let crmStatus = 'direct_booking';
-      if (deal || lead?.Status === 'Purchased') crmStatus = 'ordered';
-      else if (!lead && dealsByEmail.has(email)) crmStatus = 'in_pipeline';
-      else if (lead) {
-        if (lead.Status === 'Virtual Demo Completed' || lead.Status === 'Demo Completed') crmStatus = 'demo_done';
-        else if (lead.Status === 'No Show') crmStatus = 'no_show';
-        else if (lead.Status === 'No Contact From Customer' || lead.Status === 'No Contact' || lead.Status === 'No Contact -') crmStatus = 'gone_cold';
-        else crmStatus = 'in_pipeline';
-      }
+      const { status: crmStatus, leadSource, value: orderValue } = bookingOutcome(e, maps, now);
 
       // Update platform stats
       const stats = platformBreakdown[platform];
@@ -118,12 +108,12 @@ export async function GET(request: NextRequest) {
         email,
         date: e.start,
         platform,
-        leadSource: lead?.Lead_Source || null,
+        leadSource,
         attendance: notes.attendanceConfirmed === true ? 'Yes' : notes.attendanceConfirmed === false ? 'No' : null,
         hasNotes: hasNotesFlag,
         country: extractCountry(e),
         crmStatus,
-        orderValue: deal ? getDealValue(deal) : null,
+        orderValue,
       });
     });
 

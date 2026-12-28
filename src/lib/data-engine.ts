@@ -4,12 +4,11 @@
 import {
   fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured,
   getDealValue, getLeadPhone, getMfgStatus,
-  categorizeLeadStatus, pipelineLeadStage, ACTIVE_ORDER_STAGES, latestByEmail,
-  isInMonth,
+  categorizeLeadStatus, pipelineLeadStage, ACTIVE_ORDER_STAGES, buildEmailMaps,
   ZohoLead, ZohoDeal,
 } from './zoho-client';
 import {
-  CalendarEvent, isSalesCall, isCancelled,
+  CalendarEvent, detectBookingPlatform,
   getExternalAttendeeEmail, extractLeadName, extractPhone, extractCountry,
 } from './google-calendar';
 
@@ -200,148 +199,54 @@ export function getPipelineCounts(leads: ZohoLead[], deals: ZohoDeal[]): {
 // CONVERSION — one function, used everywhere
 // ============================================================
 
-export function getConversionStats(
-  calls: { email: string }[],
-  leadsByEmail: Map<string, ZohoLead>,
-  dealsByEmail: Map<string, ZohoDeal>,
-): { ordered: number; demoDone: number; showedUp: number; convRate: number } {
-  let ordered = 0, demoDone = 0;
-  calls.forEach(c => {
-    const email = c.email?.toLowerCase();
-    if (!email) return;
-    if (dealsByEmail.has(email)) { ordered++; return; }
-    const lead = leadsByEmail.get(email);
-    if (lead?.Status === 'Purchased') { ordered++; return; }
-    if (lead?.Status === 'Virtual Demo Completed' || lead?.Status === 'Demo Completed') { demoDone++; }
-  });
-  const showedUp = ordered + demoDone;
-  return { ordered, demoDone, showedUp, convRate: showedUp > 0 ? Math.round((ordered / showedUp) * 100) : 0 };
-}
+export type BookingStatus = 'ordered' | 'demo_done' | 'no_show' | 'gone_cold' | 'in_pipeline' | 'direct_booking' | 'pending';
+type EmailMaps = ReturnType<typeof buildEmailMaps>;
 
-// ============================================================
-// DEMOS COMPLETED — one calculation, used everywhere
-// "Completed in {month}" = calendar past events in month (sales calls only, not cancelled,
-// not no-show in CRM) UNION Zoho leads at VDC with Modified_Time in month. Dedup by email.
-// ============================================================
+// One row per sales appointment. This matches current CRM outcomes by email,
+// without treating a CRM edit as a separate appointment or proof of attendance.
+export function bookingOutcome(e: CalendarEvent, maps: EmailMaps, now: Date) {
+  const email = getExternalAttendeeEmail(e).trim().toLowerCase();
+  const lead = maps.leadsByEmail.get(email);
+  const order = maps.ordersByEmail.get(email);
+  const deal = order ?? maps.dealsByEmail.get(email);
+  const matched = !!(lead || deal);
+  const elapsed = Date.parse(e.end) <= now.getTime();
+  const category = categorizeLeadStatus(lead?.Status ?? null);
+  let status: BookingStatus = 'pending';
+  if (!matched) status = 'direct_booking';
+  else if (elapsed) {
+    if (order) status = 'ordered';
+    else if (category === 'demo_done' || category === 'no_show' || category === 'gone_cold') status = category;
+    else if (category !== 'purchased') status = 'in_pipeline';
+  }
 
-export interface CompletedDemoItem {
-  name: string;
-  email: string;
-  phone: string | null;
-  date: string;             // ISO; event.start if from calendar, Modified_Time if Zoho-only
-  country: string | null;
-  source: 'calendar' | 'zoho_vdc';
-  status: string | null;    // current Zoho status
-  hasOrder: boolean;        // matched to a Deal (lead converted)
-}
-
-export interface CompletedDemosResult {
-  count: number;
-  items: CompletedDemoItem[];
-  // Intermediate counts for verification logs
-  debug: {
-    calendarTotalInMonth: number;   // all calendar events (any type) in window
-    salesCallsInMonth: number;      // after isSalesCall filter (excludes internal + cancelled)
-    pastSalesCalls: number;         // sales calls whose end < now
-    noShows: number;                // past sales calls dropped because Zoho says No Show
-    cancellations: number;          // events in month filtered out by isCancelled
-    fromCalendar: number;           // count from calendar side after no-show removal
-    fromZohoVDCOnly: number;        // additional from Zoho VDC dedup (not in calendar)
+  return {
+    name: extractLeadName(e), email, date: e.start, elapsed, matched,
+    country: extractCountry(e) || lead?.Country || null,
+    phone: extractPhone(e) || (lead ? getLeadPhone(lead) : null),
+    platform: detectBookingPlatform(e), leadSource: lead?.Lead_Source || null,
+    status, stage: status === 'pending' ? null : order?.Stage || lead?.Status || deal?.Stage || (lead ? 'Registered' : null),
+    value: status === 'ordered' && order ? getDealValue(order) : null,
+    dealName: status === 'ordered' ? order?.Deal_Name ?? null : null,
   };
 }
 
-export function getCompletedDemos(
-  events: CalendarEvent[],
-  leads: ZohoLead[],
-  dealsByEmail: Map<string, ZohoDeal>,
-  year: number,
-  month: number,
-  now: Date = new Date(),
-): CompletedDemosResult {
-  const mStart = new Date(year, month, 1).getTime();
-  const mEnd = new Date(year, month + 1, 0, 23, 59, 59).getTime();
-
-  const leadByEmail = latestByEmail(leads);
-
-  // Calendar events that started in the month (any status)
-  const inMonth = events.filter(e => {
-    const s = new Date(e.start).getTime();
-    return s >= mStart && s <= mEnd;
-  });
-
-  const cancellations = inMonth.filter(isCancelled).length;
-  const salesCalls = inMonth.filter(isSalesCall);   // excludes cancelled + internal
-  const past = salesCalls.filter(e => new Date(e.end).getTime() < now.getTime());
-
-  let noShows = 0;
-  const completedFromCalendar = past.filter(e => {
-    const email = getExternalAttendeeEmail(e).toLowerCase();
-    if (!email) return true; // no email → can't classify, treat as completed
-    const lead = leadByEmail.get(email);
-    if (lead?.Status === 'No Show') { noShows++; return false; }
-    return true;
-  });
-
-  // Each calendar event = one completed demo (no email dedup here — same person doing two
-  // demos in a month counts as two demos).
-  const items: CompletedDemoItem[] = [];
-  const calendarEmails = new Set<string>();
-
-  for (const e of completedFromCalendar) {
-    const email = getExternalAttendeeEmail(e);
-    const key = email.toLowerCase();
-    if (key) calendarEmails.add(key);
-    const lead = key ? leadByEmail.get(key) : undefined;
-    items.push({
-      name: extractLeadName(e),
-      email,
-      phone: extractPhone(e) || (lead ? getLeadPhone(lead) : null),
-      date: e.start,
-      country: extractCountry(e) || lead?.Country || null,
-      source: 'calendar',
-      status: lead?.Status || null,
-      hasOrder: key ? dealsByEmail.has(key) : false,
-    });
-  }
-
-  // Zoho-only VDC moves: leads at VDC whose Modified_Time fell in month, not already on the
-  // calendar (dedup happens vs calendar emails, not within Zoho VDC — but each lead is one entry).
-  let fromZohoVDCOnly = 0;
-  const zohoAdded = new Set<string>();
-  leads
-    .filter(l => (l.Status === 'Virtual Demo Completed' || l.Status === 'Demo Completed') && isInMonth(l.Modified_Time, year, month))
-    .forEach(l => {
-      const key = (l.Email || '').toLowerCase();
-      if (key && calendarEmails.has(key)) return;     // already counted on calendar
-      if (key && zohoAdded.has(key)) return;          // dedup within zoho side
-      if (key) zohoAdded.add(key);
-      fromZohoVDCOnly++;
-      items.push({
-        name: l.Full_Name,
-        email: l.Email || '',
-        phone: getLeadPhone(l),
-        date: l.Modified_Time,
-        country: l.Country,
-        source: 'zoho_vdc',
-        status: l.Status || null,
-        hasOrder: key ? dealsByEmail.has(key) : false,
-      });
-    });
-
-  // Newest first
-  items.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-
+export function bookingSummary(calls: CalendarEvent[], maps: EmailMaps, now = new Date()) {
+  const records = calls.map(e => bookingOutcome(e, maps, now));
+  const items = records.filter(r => r.status === 'ordered' || r.status === 'demo_done')
+    .map(r => ({ ...r, hasOrder: r.status === 'ordered', status: r.stage, source: 'calendar' as const }))
+    .sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+  const noShowItems = records.filter(r => r.status === 'no_show').map(r => ({
+    ...r, rebooked: records.some(b => b.email === r.email && Date.parse(b.date) > Date.parse(r.date)),
+  }));
+  const ordered = items.filter(r => r.hasOrder).length;
+  const showedUp = items.length;
   return {
-    count: items.length,
-    items,
+    records, items, noShowItems, showedUp, ordered,
+    convRate: showedUp ? Math.round(100 * ordered / showedUp) : 0,
     debug: {
-      calendarTotalInMonth: inMonth.length,
-      salesCallsInMonth: salesCalls.length,
-      pastSalesCalls: past.length,
-      noShows,
-      cancellations,
-      fromCalendar: completedFromCalendar.length,
-      fromZohoVDCOnly,
+      salesCallsInMonth: records.length, pastSalesCalls: records.filter(r => r.elapsed).length,
+      noShows: noShowItems.length, ordered, demoDone: showedUp - ordered,
     },
   };
 }
