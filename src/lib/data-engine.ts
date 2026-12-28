@@ -4,7 +4,7 @@
 import {
   fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured,
   getDealValue, getLeadPhone, getMfgStatus,
-  categorizeLeadStatus,
+  categorizeLeadStatus, pipelineLeadStage, ACTIVE_ORDER_STAGES, latestByEmail,
   isInMonth,
   ZohoLead, ZohoDeal,
 } from './zoho-client';
@@ -175,25 +175,20 @@ export function getPipelineCounts(leads: ZohoLead[], deals: ZohoDeal[]): {
   activePipelineValue: number;
 } {
   const nowMs = Date.now();
-  const D30 = 30 * 86400000;
-  const D60 = 60 * 86400000;
-
   // Recent leads only
   const leadStages: Record<string, number> = {};
   let activeLeads = 0;
   leads.forEach(l => {
-    const stageAge = nowMs - new Date(l.Modified_Time).getTime();
-    const cat = categorizeLeadStatus(l.Status);
-    if (cat === 'pre_purchase' && stageAge <= D30) { activeLeads++; const s = l.Status || 'No Status'; leadStages[s] = (leadStages[s] || 0) + 1; }
-    else if (cat === 'demo_done' && stageAge <= D60) { activeLeads++; const s = l.Status || 'VDC'; leadStages[s] = (leadStages[s] || 0) + 1; }
-    else if (cat === 'no_show' && stageAge <= D30) { const s = 'No Show'; leadStages[s] = (leadStages[s] || 0) + 1; }
+    const stage = pipelineLeadStage(l.Status, l.Modified_Time, nowMs);
+    if (!stage) return;
+    if (stage !== 'No Show' && stage !== 'No Contact') activeLeads++;
+    leadStages[stage] = (leadStages[stage] || 0) + 1;
   });
 
   // Active deals
-  const activeOrderStages = ['Awaiting Measurements', 'Measurements Final Checks', 'Measurement Issues', 'In Manufacturing', 'Order Assembled', 'Order Ready to Send', 'Address Confirmed', 'Pending Payment Authorisation', 'Customers Not Ordered', 'Prescription Ordered'];
   const dealStages: Record<string, number> = {};
   let activePipelineValue = 0;
-  deals.filter(d => activeOrderStages.includes(d.Stage)).forEach(d => {
+  deals.filter(d => ACTIVE_ORDER_STAGES.includes(d.Stage)).forEach(d => {
     dealStages[d.Stage] = (dealStages[d.Stage] || 0) + 1;
     activePipelineValue += getDealValue(d);
   });
@@ -266,8 +261,7 @@ export function getCompletedDemos(
   const mStart = new Date(year, month, 1).getTime();
   const mEnd = new Date(year, month + 1, 0, 23, 59, 59).getTime();
 
-  const leadByEmail = new Map<string, ZohoLead>();
-  leads.forEach(l => { if (l.Email) leadByEmail.set(l.Email.toLowerCase(), l); });
+  const leadByEmail = latestByEmail(leads);
 
   // Calendar events that started in the month (any status)
   const inMonth = events.filter(e => {

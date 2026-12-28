@@ -2,7 +2,7 @@
 // Uses shared data-engine for consistent numbers
 
 import { fetchCalendarEvents, isSalesCall, extractLeadName, getExternalAttendeeEmail, extractPhone, extractCountry, extractMeetingNotes, detectBookingPlatform, hasPrepNotes } from './google-calendar';
-import { fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, getDealValue, getLeadPhone, buildEmailMaps, isInMonth } from './zoho-client';
+import { fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, isOrder, getDealValue, getLeadPhone, buildEmailMaps, isInMonth } from './zoho-client';
 import { getAttentionNeeded, getManufacturingSummary, getPipelineCounts, getConversionStats } from './data-engine';
 import { readAll as readAllDebriefs, bucketByDate, isOverdue, isDueToday, magsOf, magsJoin, Debrief } from './debriefs';
 
@@ -222,14 +222,14 @@ export async function getFollowUpsText(): Promise<string> {
 export async function getLeadSourceAnalysis(): Promise<string> {
   if (!isZohoConfigured()) return 'Zoho CRM not connected.';
   const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-  const { dealsByEmail } = buildEmailMaps(leads, deals);
+  const { ordersByEmail, leadsByEmail } = buildEmailMaps(leads, deals);
 
   const sources: Record<string, { leads: number; ordered: number }> = {};
   leads.forEach(l => {
     const src = l.Lead_Source || 'Unknown';
     if (!sources[src]) sources[src] = { leads: 0, ordered: 0 };
     sources[src].leads++;
-    if (l.Email && dealsByEmail.has(l.Email.toLowerCase())) sources[src].ordered++;
+    if (l.Email && leadsByEmail.get(l.Email.trim().toLowerCase()) === l && ordersByEmail.has(l.Email.trim().toLowerCase())) sources[src].ordered++;
   });
 
   const lines = ['LEAD SOURCE ANALYSIS:'];
@@ -317,8 +317,8 @@ export async function getMonthComparison(year1: number, month1: number, year2: n
     const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
     const newLeads1 = leads.filter(l => isInMonth(l.Created_Time, year1, month1)).length;
     const newLeads2 = leads.filter(l => isInMonth(l.Created_Time, year2, month2)).length;
-    const orders1 = deals.filter(d => isInMonth(d.Created_Time, year1, month1)).length;
-    const orders2 = deals.filter(d => isInMonth(d.Created_Time, year2, month2)).length;
+    const orders1 = deals.filter(d => isOrder(d) && isInMonth(d.Created_Time, year1, month1)).length;
+    const orders2 = deals.filter(d => isOrder(d) && isInMonth(d.Created_Time, year2, month2)).length;
     lines.push(`  New leads: ${newLeads1} vs ${newLeads2}`);
     lines.push(`  Orders: ${orders1} vs ${orders2}`);
   }
@@ -345,9 +345,9 @@ export async function getMonthStats(year: number, month: number): Promise<string
 
   if (isZohoConfigured()) {
     const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-    const { leadsByEmail, dealsByEmail } = buildEmailMaps(leads, deals);
+    const { leadsByEmail, ordersByEmail } = buildEmailMaps(leads, deals);
     const calEmails = calls.map(e => ({ email: getExternalAttendeeEmail(e) }));
-    const conv = getConversionStats(calEmails, leadsByEmail, dealsByEmail);
+    const conv = getConversionStats(calEmails, leadsByEmail, ordersByEmail);
     const newLeads = leads.filter(l => isInMonth(l.Created_Time, year, month)).length;
     const noShows = leads.filter(l => l.Status === 'No Show' && isInMonth(l.Modified_Time, year, month)).length;
     lines.push(`  New leads: ${newLeads}`);

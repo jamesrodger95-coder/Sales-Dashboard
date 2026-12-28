@@ -4,9 +4,9 @@ import { fetchCalendarEvents, isSalesCall, isCancelled } from '@/lib/google-cale
 
 function getWeekRange(date: Date): string {
   const start = new Date(date);
-  start.setDate(start.getDate() - start.getDay() + 1);
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
   const end = new Date(start);
-  end.setDate(end.getDate() + 4);
+  end.setDate(end.getDate() + 6);
   const fmt = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   return `${fmt(start)} - ${fmt(end)}`;
 }
@@ -82,16 +82,16 @@ export async function GET(request: NextRequest) {
 
     // Monthly comparison — computed from the already-fetched data only
     const monthlyComparison: { month: string; calls: number; isCurrent: boolean }[] = [];
-    const monthsSpan = Math.max(1, Math.ceil((endDate.getTime() - startDate.getTime()) / (30 * 86400000)));
-    for (let i = Math.min(monthsSpan, 12) - 1; i >= 0; i--) {
-      const monthDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const monthEnd = new Date(now.getFullYear(), now.getMonth() - i + 1, 0, 23, 59, 59);
+    const monthsSpan = (endDate.getFullYear() - startDate.getFullYear()) * 12 + endDate.getMonth() - startDate.getMonth();
+    for (let i = 0; i <= monthsSpan; i++) {
+      const monthDate = new Date(startDate.getFullYear(), startDate.getMonth() + i, 1);
+      const monthEnd = new Date(startDate.getFullYear(), startDate.getMonth() + i + 1, 1);
       const label = monthDate.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
       const count = salesCalls.filter(e => {
         const d = new Date(e.start);
-        return d >= monthDate && d <= monthEnd;
+        return d >= monthDate && d < monthEnd;
       }).length;
-      monthlyComparison.push({ month: label, calls: count, isCurrent: i === 0 });
+      monthlyComparison.push({ month: label, calls: count, isCurrent: monthDate <= now && now < monthEnd });
     }
 
     const busiestDay = Object.entries(dayBreakdown).sort(([, a], [, b]) => b - a)[0]?.[0] || 'N/A';

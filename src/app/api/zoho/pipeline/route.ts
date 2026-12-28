@@ -1,10 +1,10 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  fetchAllJamesDeals, fetchAllJamesLeads, isZohoConfigured,
+  fetchAllJamesDeals, fetchAllJamesLeads, isZohoConfigured, isOrder,
   getDealValue, getLeadPhone, buildEmailMaps, getMfgStatus,
   isInMonth, searchLeadByEmail, searchDealByEmail,
-  DEAL_IN_PROGRESS, DEAL_AWAITING, DEAL_READY,
+  pipelineLeadStage, ACTIVE_ORDER_STAGES,
 } from '@/lib/zoho-client';
 import { fetchCalendarEvents, isSalesCall, extractLeadName, getExternalAttendeeEmail } from '@/lib/google-calendar';
 import { getCompletedDemos } from '@/lib/data-engine';
@@ -26,75 +26,41 @@ export async function GET(request: NextRequest) {
     const monthLabel = mStart.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
     const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-    const { leadsByEmail, dealsByEmail } = buildEmailMaps(leads, deals);
+    const { leadsByEmail, dealsByEmail, ordersByEmail } = buildEmailMaps(leads, deals);
 
     // Calendar data for cross-referencing
     const calEvents = await fetchCalendarEvents(mStart.toISOString(), mEnd.toISOString());
     const salesCalls = calEvents.filter(isSalesCall);
 
     const nowMs = Date.now();
-    const D30 = 30 * 86400000;
-    const D60 = 60 * 86400000;
-
     // === ACTIVE PIPELINE: filtered by recency ===
     const activePipeline: Record<string, { count: number; leads: { name: string; email: string | null; phone: string | null; country: string | null; days: number }[] }> = {};
 
     const addToStage = (stage: string, name: string, email: string | null, phone: string | null, country: string | null, days: number) => {
       if (!activePipeline[stage]) activePipeline[stage] = { count: 0, leads: [] };
       activePipeline[stage].count++;
-      if (activePipeline[stage].leads.length < 25) {
-        activePipeline[stage].leads.push({ name, email, phone, country, days });
-      }
+      activePipeline[stage].leads.push({ name, email, phone, country, days });
     };
 
     // Pre-purchase leads with recency filters
     leads.forEach(l => {
-      const created = new Date(l.Created_Time).getTime();
-      const modified = new Date(l.Modified_Time).getTime();
-      const age = nowMs - created;
-      const stageAge = nowMs - modified;
-      const phone = getLeadPhone(l);
-
-      if (!l.Status || l.Status === 'Registered' || l.Status === 'Not Contacted' || l.Status === '-None-') {
-        if (age <= D30) addToStage('Registered', l.Full_Name, l.Email, phone, l.Country, daysSince(l.Created_Time));
-      } else if (l.Status === 'First Contact Made') {
-        if (stageAge <= D30) addToStage('First Contact Made', l.Full_Name, l.Email, phone, l.Country, daysSince(l.Modified_Time));
-      } else if (l.Status === 'Virtual Demo Booked') {
-        addToStage('Virtual Demo Booked', l.Full_Name, l.Email, phone, l.Country, daysSince(l.Modified_Time));
-      } else if (l.Status === 'Virtual Demo Completed' || l.Status === 'Demo Completed') {
-        if (stageAge <= D60) addToStage('Virtual Demo Completed', l.Full_Name, l.Email, phone, l.Country, daysSince(l.Modified_Time));
-      } else if (l.Status === 'No Show') {
-        if (stageAge <= D30) addToStage('No Show', l.Full_Name, l.Email, phone, l.Country, daysSince(l.Modified_Time));
-      } else if (l.Status === 'No Contact From Customer' || l.Status === 'No Contact' || l.Status === 'No Contact -') {
-        if (stageAge <= D30) addToStage('No Contact', l.Full_Name, l.Email, phone, l.Country, daysSince(l.Modified_Time));
-      }
+      const stage = pipelineLeadStage(l.Status, l.Modified_Time, nowMs);
+      if (stage) addToStage(stage, l.Full_Name, l.Email, getLeadPhone(l), l.Country, daysSince(l.Modified_Time));
     });
 
-    // Post-purchase deals (active orders always shown, dispatched/arrived filtered)
-    const activeOrderStages = [...DEAL_AWAITING, ...DEAL_IN_PROGRESS, ...DEAL_READY];
-    deals.forEach(d => {
-      const days = daysSince(d.Modified_Time);
-
-      // Only show active orders (not yet shipped) in pipeline
-      if (activeOrderStages.includes(d.Stage)) {
-        addToStage(d.Stage, d.Deal_Name, d.Email, d.Phone, d.Country, days);
-      }
-      // Shipped/delivered excluded from pipeline — shown in Reports R9 instead
-      // Skip old shipped/post-delivery
-    });
-
-    // Active pipeline value (only active orders, not all-time)
-    const activeDealStages = [...DEAL_AWAITING, ...DEAL_IN_PROGRESS, ...DEAL_READY];
-    const activePipelineValue = deals
-      .filter(d => activeDealStages.includes(d.Stage))
-      .reduce((s, d) => s + getDealValue(d), 0);
+    let activePipelineValue = 0;
+    for (const d of deals) {
+      if (!ACTIVE_ORDER_STAGES.includes(d.Stage)) continue;
+      addToStage(d.Stage, d.Deal_Name, d.Email, d.Phone, d.Country, daysSince(d.Modified_Time));
+      activePipelineValue += getDealValue(d);
+    }
 
     // === THIS MONTH KPIs ===
     const newLeadsThisMonth = leads.filter(l => isInMonth(l.Created_Time, year, month)).length;
-    const completed = getCompletedDemos(calEvents, leads, dealsByEmail, year, month, now);
+    const completed = getCompletedDemos(calEvents, leads, ordersByEmail, year, month, now);
     const demosCompletedThisMonth = completed.count;
     const noShowsThisMonth = leads.filter(l => l.Status === 'No Show' && isInMonth(l.Modified_Time, year, month)).length;
-    const ordersThisMonth = deals.filter(d => isInMonth(d.Created_Time, year, month)).length;
+    const ordersThisMonth = deals.filter(d => isOrder(d) && isInMonth(d.Created_Time, year, month)).length;
 
     console.log(`[Pipeline] ${monthLabel} demos completed = ${completed.count}`, {
       calendarTotalInMonth: completed.debug.calendarTotalInMonth,

@@ -27,28 +27,28 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState('3m');
 
-  const loadData = useCallback(async (r: string) => {
+  const loadData = useCallback(async (r: string, signal: AbortSignal) => {
     setLoading(true);
+    setData(null);
+    setSources(null);
     try {
-      if (r === '3m') {
-        const res = await fetch('/api/dashboard');
-        const d = await res.json();
-        if (!d.error && d.analytics) setData(d.analytics);
-      } else {
-        const res = await fetch(`/api/analytics?range=${r}`);
-        const d = await res.json();
-        if (!d.error) setData(d);
-      }
+      const res = await fetch(`/api/analytics?range=${r}`, { signal });
+      const d = await res.json();
+      if (!signal.aborted && res.ok && !d.error) setData(d);
       // Load source data for current month
       const now = new Date();
-      const srcRes = await fetch(`/api/sources?year=${now.getFullYear()}&month=${now.getMonth()}`);
+      const srcRes = await fetch(`/api/sources?year=${now.getFullYear()}&month=${now.getMonth()}`, { signal });
       const srcData = await srcRes.json();
-      if (!srcData.error) setSources(srcData);
+      if (!signal.aborted && srcData.zohoConnected) setSources(srcData);
     } catch { /* handled */ }
-    finally { setLoading(false); }
+    finally { if (!signal.aborted) setLoading(false); }
   }, []);
 
-  useEffect(() => { loadData(range); }, [range, loadData]);
+  useEffect(() => {
+    const controller = new AbortController();
+    loadData(range, controller.signal);
+    return () => controller.abort();
+  }, [range, loadData]);
 
   const handleRangeChange = (r: string) => { setRange(r); };
 
@@ -206,6 +206,7 @@ export default function AnalyticsPage() {
       </div>
 
       {/* Lead Sources Section */}
+      {!loading && !sources && <p className="text-muted">Zoho source data unavailable.</p>}
       {sources && (
         <>
           <h2 className="text-[11px] font-medium uppercase tracking-[0.15em] text-[#555] pb-3 border-b border-[#1A1A1A] mb-4 mt-8">Lead Sources — {sources.month}</h2>

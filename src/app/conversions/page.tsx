@@ -43,18 +43,25 @@ export default function ConversionsPage() {
   const [filter, setFilter] = useState('all');
   const [platformFilter, setPlatformFilter] = useState('all');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
+    setD(null);
     const m = mo[sel];
     try {
-      const r = await fetch(`/api/conversions?year=${m.year}&month=${m.month}`);
+      const r = await fetch(`/api/conversions?year=${m.year}&month=${m.month}`, { signal });
       const j = await r.json();
-      if (!j.error) setD(j);
+      if (!signal.aborted && r.ok && !j.error) setD(j);
     } catch { /* */ }
-    finally { setLoading(false); }
+    finally { if (!signal.aborted) setLoading(false); }
   }, [sel, mo]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+
+  if (!loading && !d) return <p className="p-6 text-muted">Conversion data unavailable. Please reload to retry.</p>;
 
   const byStatus = (s: string) => d?.records?.filter(r => r.status === s) || [];
   const filteredByStatus = filter === 'all' ? (d?.records || []) : byStatus(filter);
@@ -62,6 +69,7 @@ export default function ConversionsPage() {
 
   return (
     <div className="px-5 py-6 max-w-[1400px] mx-auto">
+      {d && !d.zohoConnected && <p className="mb-4 text-warning">Zoho unavailable. Only calendar bookings are available.</p>}
       {/* Month tabs */}
       <div className="flex gap-2 mb-6 overflow-x-auto pb-1">
         {mo.map((m, i) => (

@@ -71,18 +71,23 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
+    setData(null);
     const m = months[selectedMonth];
     try {
-      const res = await fetch(`/api/reports?year=${m.year}&month=${m.month}`);
+      const res = await fetch(`/api/reports?year=${m.year}&month=${m.month}`, { signal });
       const d = await res.json();
-      if (!d.error) setData(d);
+      if (!signal.aborted && res.ok && !d.error) setData(d);
     } catch { /* handled */ }
-    finally { setLoading(false); }
+    finally { if (!signal.aborted) setLoading(false); }
   }, [selectedMonth, months]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    const controller = new AbortController();
+    loadData(controller.signal);
+    return () => controller.abort();
+  }, [loadData]);
 
   function getCount(report: ReportData['reports'][string], meta: typeof REPORT_META[number]): number {
     return (report as Record<string, unknown>)[meta.countKey] as number || 0;

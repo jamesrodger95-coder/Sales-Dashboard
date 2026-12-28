@@ -3,7 +3,7 @@ export const maxDuration = 60;
 
 import { NextResponse } from 'next/server';
 import { fetchCalendarEvents, isSalesCall, extractLeadName, getExternalAttendeeEmail, extractPhone, extractCountry, extractMeetingNotes, detectBookingPlatform, hasPrepNotes } from '@/lib/google-calendar';
-import { fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, buildEmailMaps, isInMonth } from '@/lib/zoho-client';
+import { fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, isOrder, buildEmailMaps, isInMonth } from '@/lib/zoho-client';
 import { getAttentionNeeded, getManufacturingSummary, getConversionStats } from '@/lib/data-engine';
 
 // In-memory cache
@@ -58,7 +58,7 @@ export async function POST() {
     if (isZohoConfigured()) {
       try {
         const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-        const { leadsByEmail, dealsByEmail } = buildEmailMaps(leads, deals);
+        const { leadsByEmail, dealsByEmail, ordersByEmail } = buildEmailMaps(leads, deals);
         zohoConnected = true;
 
         console.log(`[Analyst] Zoho: ${leads.length} leads, ${deals.length} deals`);
@@ -74,9 +74,9 @@ export async function POST() {
         deals.filter(d => activeStages.includes(d.Stage)).forEach(d => { activeDealCounts[d.Stage] = (activeDealCounts[d.Stage] || 0) + 1; });
 
         // Shared data engine — same logic as dashboard, pipeline, chatbot
-        const ordersThisMonth = deals.filter(d => isInMonth(d.Created_Time, now.getFullYear(), now.getMonth())).length;
+        const ordersThisMonth = deals.filter(d => isOrder(d) && isInMonth(d.Created_Time, now.getFullYear(), now.getMonth())).length;
         const calEmails = monthCalls.map(e => ({ email: getExternalAttendeeEmail(e) }));
-        const conv = getConversionStats(calEmails, leadsByEmail, dealsByEmail);
+        const conv = getConversionStats(calEmails, leadsByEmail, ordersByEmail);
         const directCount = monthCalls.filter(e => {
           const email = getExternalAttendeeEmail(e).toLowerCase();
           return email && !leadsByEmail.has(email) && !dealsByEmail.has(email);

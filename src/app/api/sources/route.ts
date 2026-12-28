@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchCalendarEvents, isSalesCall, getExternalAttendeeEmail, extractMeetingNotes, detectBookingPlatform, hasPrepNotes, extractCountry, extractLeadName } from '@/lib/google-calendar';
-import { fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, getDealValue, ZohoLead, ZohoDeal } from '@/lib/zoho-client';
+import { buildEmailMaps, fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, getDealValue, ZohoLead, ZohoDeal } from '@/lib/zoho-client';
 
 interface PlatformStats {
   total: number;
@@ -47,10 +47,7 @@ export async function GET(request: NextRequest) {
 
     // Fetch Zoho data
     const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-    const leadByEmail = new Map<string, ZohoLead>();
-    leads.forEach(l => { if (l.Email) leadByEmail.set(l.Email.toLowerCase(), l); });
-    const dealByEmail = new Map<string, ZohoDeal>();
-    deals.forEach(d => { if (d.Email) dealByEmail.set(d.Email.toLowerCase(), d); });
+    const { leadsByEmail: leadByEmail, ordersByEmail: dealByEmail, dealsByEmail } = buildEmailMaps(leads, deals);
 
     // === BOOKING PLATFORM ANALYSIS ===
     const platformBreakdown: Record<string, PlatformStats> = {
@@ -79,11 +76,12 @@ export async function GET(request: NextRequest) {
 
       // Determine status
       let crmStatus = 'direct_booking';
-      if (deal) crmStatus = 'ordered';
+      if (deal || lead?.Status === 'Purchased') crmStatus = 'ordered';
+      else if (!lead && dealsByEmail.has(email)) crmStatus = 'in_pipeline';
       else if (lead) {
         if (lead.Status === 'Virtual Demo Completed' || lead.Status === 'Demo Completed') crmStatus = 'demo_done';
         else if (lead.Status === 'No Show') crmStatus = 'no_show';
-        else if (lead.Status === 'No Contact From Customer' || lead.Status === 'No Contact') crmStatus = 'gone_cold';
+        else if (lead.Status === 'No Contact From Customer' || lead.Status === 'No Contact' || lead.Status === 'No Contact -') crmStatus = 'gone_cold';
         else crmStatus = 'in_pipeline';
       }
 
@@ -144,10 +142,10 @@ export async function GET(request: NextRequest) {
       if (!sourceMap.has(s)) sourceMap.set(s, { leads: [], deals: [] });
       sourceMap.get(s)!.leads.push(l);
     });
-    // For each lead with a deal, also add to source's deals
-    leads.forEach(l => {
+    // Attribute each matched deal to only one lead source.
+    leadByEmail.forEach(l => {
       if (!l.Email) return;
-      const deal = dealByEmail.get(l.Email.toLowerCase());
+      const deal = dealByEmail.get(l.Email.trim().toLowerCase());
       if (deal) {
         const s = l.Lead_Source || 'Unknown';
         sourceMap.get(s)?.deals.push(deal);

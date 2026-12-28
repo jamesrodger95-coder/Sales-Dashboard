@@ -8,9 +8,9 @@ export const dynamic = 'force-dynamic';
 
 function getWeekRange(date: Date): string {
   const start = new Date(date);
-  start.setDate(start.getDate() - start.getDay() + 1);
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
   const end = new Date(start);
-  end.setDate(end.getDate() + 4);
+  end.setDate(end.getDate() + 6);
   const fmt = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   return `${fmt(start)} - ${fmt(end)}`;
 }
@@ -47,7 +47,7 @@ export async function GET() {
   const todayEnd = new Date(todayStart.getTime() + 86400000);
   const tomorrowEnd = new Date(todayEnd.getTime() + 86400000);
   const weekStart = new Date(now);
-  weekStart.setDate(weekStart.getDate() - weekStart.getDay() + 1);
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
   weekStart.setHours(0, 0, 0, 0);
   const weekEnd = new Date(weekStart.getTime() + 7 * 86400000);
 
@@ -148,21 +148,21 @@ export async function GET() {
   // ---- Zoho (independent — already non-blocking) ----
   let zoho = null;
   try {
-    const { isZohoConfigured, fetchAllJamesDeals, fetchAllJamesLeads, buildEmailMaps } = await import('@/lib/zoho-client');
+    const { isZohoConfigured, fetchAllJamesDeals, fetchAllJamesLeads, buildEmailMaps, isOrder } = await import('@/lib/zoho-client');
     const { getAttentionNeeded, getPipelineCounts, getConversionStats, getManufacturingSummary } = await import('@/lib/data-engine');
     if (isZohoConfigured()) {
       const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-      const { leadsByEmail, dealsByEmail } = buildEmailMaps(leads, deals);
+      const { leadsByEmail, ordersByEmail } = buildEmailMaps(leads, deals);
 
       const pipeline = getPipelineCounts(leads, deals);
       const attention = getAttentionNeeded(leads, deals);
       const calEmails = monthlySalesCalls.map(e => ({ email: getExternalAttendeeEmail(e) }));
-      const conv = getConversionStats(calEmails, leadsByEmail, dealsByEmail);
+      const conv = getConversionStats(calEmails, leadsByEmail, ordersByEmail);
       const mfg = getManufacturingSummary(deals);
 
       const ordersThisMonth = deals.filter(d => {
         const created = new Date(d.Created_Time);
-        return created >= monthStart && created <= monthEnd;
+        return isOrder(d) && created >= monthStart && created <= monthEnd;
       }).length;
 
       zoho = {

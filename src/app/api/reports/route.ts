@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured,
+  fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, isOrder,
   getDealValue, getLeadPhone, buildEmailMaps,
   isInMonth,
   DEAL_SHIPPED, DEAL_POST_DELIVERY, DEAL_READY,
@@ -43,7 +43,7 @@ export async function GET(request: NextRequest) {
     const salesCalls = calEvents.filter(isSalesCall);
 
     // Email maps for cross-referencing
-    const { leadsByEmail, dealsByEmail } = buildEmailMaps(leads, deals);
+    const { leadsByEmail, ordersByEmail } = buildEmailMaps(leads, deals);
 
     // Helper: leads entering a status this month (by Modified_Time)
     const leadsInStatusThisMonth = (status: string) =>
@@ -140,7 +140,7 @@ export async function GET(request: NextRequest) {
 
     // === REPORT 4: Demos Completed ===
     // Calendar past (sales calls, not cancelled, not no-show) + Zoho VDC moves this month, dedup by email.
-    const completed = getCompletedDemos(calEvents, leads, dealsByEmail, year, month, now);
+    const completed = getCompletedDemos(calEvents, leads, ordersByEmail, year, month, now);
     const allVDC = leadsCurrentlyAt(['Virtual Demo Completed', 'Demo Completed']); // legacy snapshot for reference
 
     console.log(`[Reports] ${monthLabel} demos completed = ${completed.count}`, completed.debug);
@@ -284,7 +284,7 @@ export async function GET(request: NextRequest) {
       trends.noContact.push(leads.filter(l => l.Status === 'No Contact From Customer' && isInMonth(l.Modified_Time, tYear, tMonth)).length);
       trends.demosCompleted.push(leads.filter(l => (l.Status === 'Virtual Demo Completed' || l.Status === 'Demo Completed') && isInMonth(l.Modified_Time, tYear, tMonth)).length);
       trends.noShows.push(leads.filter(l => l.Status === 'No Show' && isInMonth(l.Modified_Time, tYear, tMonth)).length);
-      trends.ordersCreated.push(deals.filter(d => isInMonth(d.Created_Time, tYear, tMonth)).length);
+      trends.ordersCreated.push(deals.filter(d => isOrder(d) && isInMonth(d.Created_Time, tYear, tMonth)).length);
       trends.dispatched.push(deals.filter(d => [...DEAL_SHIPPED, ...DEAL_POST_DELIVERY].includes(d.Stage) && isInMonth(d.Modified_Time, tYear, tMonth)).length);
     }
 

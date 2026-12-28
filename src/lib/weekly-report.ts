@@ -2,7 +2,7 @@
 // ALL ASCII, NO NAMES, NUMBERS ONLY
 
 import { fetchCalendarEvents, isSalesCall, isCancelled, getExternalAttendeeEmail, detectBookingPlatform } from './google-calendar';
-import { fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, getDealValue, buildEmailMaps, getProductType } from './zoho-client';
+import { fetchAllJamesLeads, fetchAllJamesDeals, isZohoConfigured, isOrder, getDealValue, buildEmailMaps, getProductType } from './zoho-client';
 
 // Clean source names for the email
 function cleanSource(raw: string | null): string {
@@ -70,7 +70,7 @@ export async function generateWeeklyReport(weekParam?: string) {
 
   if (isZohoConfigured()) {
     const [leads, deals] = await Promise.all([fetchAllJamesLeads(), fetchAllJamesDeals()]);
-    const { leadsByEmail, dealsByEmail } = buildEmailMaps(leads, deals);
+    const { leadsByEmail, dealsByEmail, ordersByEmail } = buildEmailMaps(leads, deals);
 
     // New leads this week
     const newLeads = leads.filter(l => { const d = new Date(l.Created_Time); return d >= start && d <= end; });
@@ -81,10 +81,10 @@ export async function generateWeeklyReport(weekParam?: string) {
     newLeads.forEach(l => { const s = cleanSource(l.Lead_Source); leadSourceCounts[s] = (leadSourceCounts[s] || 0) + 1; });
 
     // New orders this week
-    const newOrders = deals.filter(d => { const dt = new Date(d.Created_Time); return dt >= start && dt <= end; });
+    const newOrders = deals.filter(d => { const dt = new Date(d.Created_Time); return isOrder(d) && dt >= start && dt <= end; });
     newOrdersCount = newOrders.length;
     totalOrderValue = newOrders.reduce((s, d) => s + getDealValue(d), 0);
-    prevOrders = deals.filter(d => { const dt = new Date(d.Created_Time); return dt >= prevStart && dt <= prevEnd; }).length;
+    prevOrders = deals.filter(d => { const dt = new Date(d.Created_Time); return isOrder(d) && dt >= prevStart && dt <= prevEnd; }).length;
 
     // Order product breakdown
     newOrders.forEach(d => {
@@ -132,7 +132,7 @@ export async function generateWeeklyReport(weekParam?: string) {
     sixtyCalls.forEach(e => {
       const email = getExternalAttendeeEmail(e).toLowerCase();
       if (!email) return;
-      if (dealsByEmail.has(email)) { r60ordered++; r60showed++; }
+      if (ordersByEmail.has(email)) { r60ordered++; r60showed++; }
       else { const lead = leadsByEmail.get(email); if (lead?.Status === 'Virtual Demo Completed' || lead?.Status === 'Demo Completed') r60showed++; }
     });
     rollingConvRate = r60showed > 0 ? Math.round((r60ordered / r60showed) * 100) : 0;
