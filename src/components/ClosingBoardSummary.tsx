@@ -42,7 +42,7 @@ export default function ClosingBoardSummary() {
     <div className="rounded-2xl border border-[#1A1A1A] bg-surface p-4 mb-4">
       <div className="flex items-center justify-between mb-2">
         <h2 className="text-[10px] font-medium uppercase tracking-[0.18em] text-[#555]">Closing Board</h2>
-        <Link href="/board" className="text-[11px] text-muted hover:text-white transition-colors">View board →</Link>
+        <Link href="/calls?view=board" className="text-[11px] text-muted hover:text-white transition-colors">View board →</Link>
       </div>
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-xs">
         <span className="text-white">

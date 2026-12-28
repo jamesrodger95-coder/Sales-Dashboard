@@ -1,9 +1,20 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import DebriefForm from '@/components/DebriefForm';
 import AddToBoardButton from '@/components/AddToBoardButton';
 import Toast from '@/components/Toast';
+
+const Board = dynamic(() => import('./Board'));
+const Conversions = dynamic(() => import('./Conversions'));
+
+const views = [
+  { label: 'Calls', href: '/calls', id: 'calls' },
+  { label: 'Board', href: '/calls?view=board', id: 'board' },
+  { label: 'Conversions', href: '/calls?view=conversions', id: 'conversions' },
+];
 
 type Status = 'ordered' | 'demo_done' | 'no_show' | 'gone_cold' | 'in_pipeline' | 'direct_booking' | 'pending';
 
@@ -45,9 +56,34 @@ function getMonthOptions() {
   return months;
 }
 
-export default function CallsPage() {
+export default function CallsPage({ searchParams }: { searchParams: { view?: string } }) {
+  const view = views.find(v => v.id === searchParams.view)?.id ?? 'calls';
   const months = useMemo(() => getMonthOptions(), []);
   const [selectedMonth, setSelectedMonth] = useState(0);
+  return (
+    <>
+      <nav aria-label="Calls views" className="px-5 pt-6 max-w-[1400px] mx-auto flex gap-2">
+        {views.map(v => (
+          <Link key={v.id} href={v.href} aria-current={v.id === view ? 'page' : undefined}
+            className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${v.id === view ? 'bg-white text-black' : 'text-muted hover:text-white'}`}>
+            {v.label}
+          </Link>
+        ))}
+      </nav>
+      {view === 'board' ? <Board /> : view === 'conversions' ? (
+        <Conversions months={months} selectedMonth={selectedMonth} onMonthChange={setSelectedMonth} />
+      ) : (
+        <CallList months={months} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} />
+      )}
+    </>
+  );
+}
+
+function CallList({ months, selectedMonth, setSelectedMonth }: {
+  months: ReturnType<typeof getMonthOptions>;
+  selectedMonth: number;
+  setSelectedMonth: (month: number) => void;
+}) {
   const [calls, setCalls] = useState<CallRecord[]>([]);
   const [debriefsByEmail, setDebriefsByEmail] = useState<Record<string, { id: string; frame: string | null; magnification: string | string[] | null; px: boolean; headlight: string | null; outcome: string | null; notes: string }>>({});
   const [boardEmails, setBoardEmails] = useState<Set<string>>(new Set());

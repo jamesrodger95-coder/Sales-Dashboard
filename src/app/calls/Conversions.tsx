@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 
 interface Record { name: string; email: string; phone: string | null; date: string; country: string | null; status: string; stage: string | null; value: number | null; dealName: string | null; platform?: string; leadSource?: string | null }
 
@@ -24,19 +24,13 @@ const S: { [k: string]: { label: string; color: string; dot: string } } = {
   pending: { label: 'Pending', color: 'text-dim', dot: 'bg-dim' },
 };
 
-function months() {
-  const o = [];
-  const n = new Date();
-  for (let i = 0; i < 6; i++) {
-    const d = new Date(n.getFullYear(), n.getMonth() - i, 1);
-    o.push({ label: d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }), year: d.getFullYear(), month: d.getMonth() });
-  }
-  return o;
+interface ConversionProps {
+  months: { year: number; month: number; label: string }[];
+  selectedMonth: number;
+  onMonthChange: (month: number) => void;
 }
 
-export default function ConversionsPage() {
-  const mo = useMemo(() => months(), []);
-  const [sel, setSel] = useState(0);
+export default function Conversions({ months: mo, selectedMonth: sel, onMonthChange: setSel }: ConversionProps) {
   const [d, setD] = useState<Data | null>(null);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);

@@ -45,6 +45,8 @@ export async function middleware(request: NextRequest) {
   const url = request.nextUrl.clone();
   url.pathname = '/sign-in';
   url.search = '';
-  url.searchParams.set('next', path);
+  // Sign-in accepts paths only. These two aliases reopen the selected Calls view.
+  const view = path === '/calls' && request.nextUrl.searchParams.get('view');
+  url.searchParams.set('next', view === 'board' || view === 'conversions' ? '/' + view : path);
   return NextResponse.redirect(url, { status: 303, headers });
 }

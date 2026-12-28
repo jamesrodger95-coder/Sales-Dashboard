@@ -7,7 +7,6 @@ import CallList from '@/components/CallList';
 import WeeklyChart from '@/components/WeeklyChart';
 import ScheduleList from '@/components/ScheduleList';
 import SyncStatus from '@/components/SyncStatus';
-import BriefingCard from '@/components/BriefingCard';
 import DrillDown from '@/components/DrillDown';
 import CallDebriefCard from '@/components/CallDebriefCard';
 import FollowUpList from '@/components/FollowUpList';
@@ -160,7 +159,7 @@ export default function Dashboard() {
       {dashboard?.zoho?.connected && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-2">
           <KPICard title="Orders This Month" value={dashboard.zoho.ordersThisMonth ?? '--'} subtitle={Object.entries(dashboard.zoho.orderBreakdown ?? {}).map(([label, count]) => `${label} ${count}`).join(' · ')} status="success" loading={loading} href="/reports" />
-          <KPICard title="Conversion Rate" value={`${dashboard.zoho.conversionRate || 0}%`} loading={loading} href="/conversions" subtitle={dashboard.zoho.convRateDetail || 'This month'} />
+          <KPICard title="Conversion Rate" value={`${dashboard.zoho.conversionRate || 0}%`} loading={loading} href="/calls?view=conversions" subtitle={dashboard.zoho.convRateDetail || 'This month'} />
           <KPICard title="Active Pipeline" value={`$${(dashboard.zoho.totalValue || 0).toLocaleString()}`} loading={loading} href="/pipeline" subtitle="Orders in production" />
           <KPICard title="Follow-Ups" value={dashboard.zoho.followUpsNeeded ?? '--'} status="danger" loading={loading} href="/pipeline" subtitle="Last 14 days" />
         </div>
@@ -185,9 +184,6 @@ export default function Dashboard() {
           )}
         </div>
       )}
-
-      {/* AI Briefing card */}
-      <BriefingCard />
 
       {/* Closing Board mini-summary */}
       <ClosingBoardSummary />
@@ -219,7 +215,6 @@ export default function Dashboard() {
           <div className="rounded-2xl border border-[#1A1A1A] bg-surface p-6">
             <div className="flex items-center justify-between mb-1 pb-3 border-b border-[#1A1A1A]">
               <h2 className="text-[11px] font-medium uppercase tracking-[0.15em] text-[#555]">Call Volume by Week</h2>
-              <Link href="/analytics" className="text-[11px] text-muted hover:text-white transition-colors">Full analytics</Link>
             </div>
             <div className="mt-4">
               <WeeklyChart data={analytics?.weeklyVolume || []} loading={loading} onBarClick={handleWeekClick} />
@@ -322,9 +317,6 @@ export default function Dashboard() {
                   <span className={`text-lg font-light tabular-nums ${i === 0 ? 'text-white' : 'text-dim'}`}>{m.calls}</span>
                 </div>
               ))}
-              <Link href="/analytics" className="block mt-3 text-[11px] text-dim hover:text-muted transition-colors">
-                View full history
-              </Link>
             </div>
           ) : <p className="text-dim text-xs">No data</p>}
         </div>
