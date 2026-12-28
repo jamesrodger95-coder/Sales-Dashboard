@@ -1,3 +1,4 @@
+import { POST as generateBriefing } from '@/app/api/agents/analyst/route';
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 
@@ -17,16 +18,7 @@ export async function GET(request: NextRequest) {
   try {
     console.log('[Cron] Triggering daily briefing generation...');
 
-    // Call the analyst POST endpoint internally
-    const baseUrl = process.env.VERCEL_URL
-      ? `https://${process.env.VERCEL_URL}`
-      : 'http://localhost:3000';
-
-    const res = await fetch(`${baseUrl}/api/agents/analyst`, {
-      method: 'POST',
-      cache: 'no-store',
-    });
-
+    const res = await generateBriefing();
     const data = await res.json();
 
     if (data.error) {
