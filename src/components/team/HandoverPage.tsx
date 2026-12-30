@@ -8,7 +8,7 @@ import {
   type Category, type Handover, type HandoverDraft, type HandoverItem, type OpenItem, type PersonId,
 } from '@/lib/handover-shared';
 
-interface Data { me: PersonId; draft: HandoverDraft | null; open: OpenItem[]; recent: Handover[] }
+interface Data { me: PersonId | null; draft: HandoverDraft | null; open: OpenItem[]; recent: Handover[] }
 
 const field = 'bg-[#0A0A0A] border border-[#2A2A2A] rounded-lg px-2.5 py-1.5 text-sm text-white focus:border-sky-400/60 outline-none [color-scheme:dark]';
 const primary = 'px-4 py-2 rounded-lg text-sm font-medium bg-sky-400 text-black hover:bg-sky-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
@@ -40,7 +40,8 @@ export default function HandoverPage() {
       {error && <Problem text={error} retry={load} />}
       {notice && <p role="status" className="text-sm text-emerald-300">{notice}</p>}
       {!data ? !error && <Quiet>Loading…</Quiet> : <>
-        {data.draft
+        {!data.me ? <Card title="New handover"><Quiet>Choose your name in the menu at the top of the page to add a handover.</Quiet></Card>
+          : data.draft
           ? <Review key={data.draft.id} draft={data.draft} warning={warning} onReload={load} onFinished={text => { setWarning(null); setNotice(text); load(); }} />
           : <Paste me={data.me} onSorted={(draft, w) => { setNotice(null); setWarning(w); setData({ ...data, draft }); }} />}
         <Card title="Still open" count={data.open.length}>

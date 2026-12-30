@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import PersonPicker from './PersonPicker';
 import { TEAM } from '@/lib/team-shared';
 
 const navItems = [
@@ -22,7 +23,7 @@ export default function TeamNav() {
             Bryant Dental <span className="text-sky-400">Team</span>
           </span>
         </Link>
-        <nav className="flex items-center gap-1 overflow-x-auto">
+        <nav className="ml-auto flex items-center gap-1 overflow-x-auto">
           {navItems.map(item => {
             const isActive = pathname === item.href;
             return (
@@ -40,6 +41,7 @@ export default function TeamNav() {
             );
           })}
         </nav>
+        <PersonPicker />
       </div>
     </header>
   );

@@ -17,9 +17,8 @@ const fail = (err: unknown) => {
 // GET /api/handover - my draft, open items and recent handovers
 export async function GET(request: NextRequest) {
   try {
-    const me = await currentUser(request);
-    if (!me) return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
-    const [draft, open, recent] = await Promise.all([getDraft(me), listOpen(), listHandovers()]);
+    const me = currentUser(request);
+    const [draft, open, recent] = await Promise.all([me ? getDraft(me) : null, listOpen(), listHandovers()]);
     return NextResponse.json({ me, draft, open, recent });
   } catch (err) { return fail(err); }
 }
@@ -27,8 +26,8 @@ export async function GET(request: NextRequest) {
 // POST /api/handover - { action, ... }
 export async function POST(request: NextRequest) {
   try {
-    const me = await currentUser(request);
-    if (!me) return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
+    const me = currentUser(request);
+    if (!me) throw new HandoverError('Choose your name in the menu at the top of the page first.');
     const body = await request.json().catch(() => ({}));
     const id = String(body.id ?? '');
 

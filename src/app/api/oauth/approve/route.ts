@@ -1,15 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { approveRequest, originOf, takeRequest } from '@/lib/connector-auth';
-import { currentUser } from '@/lib/current-user';
+import { isPersonId } from '@/lib/handover-shared';
 
 export async function POST(request: NextRequest) {
   const host = request.headers.get('host') || '';
-  const user = await currentUser(request);
-  if (!user) return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
-
   const form = await request.formData();
   const id = String(form.get('id') || '');
-  const approved = form.get('decision') === 'approve' ? await approveRequest(host, id, user) : null;
+  const user = form.get('person');
+  const approved = form.get('decision') === 'approve' && isPersonId(user) ? await approveRequest(host, id, user) : null;
   const saved = approved?.request ?? await takeRequest(host, id);
   if (!saved) return NextResponse.redirect(new URL('/team/connect/expired', originOf(host)), 303);
 

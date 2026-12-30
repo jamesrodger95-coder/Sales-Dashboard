@@ -1,31 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cookieName, signedIn } from './lib/dashboard-session';
 
-export async function middleware(request: NextRequest) {
+// The dashboard has no login by choice: anyone with the address can open it
+// and use it. Only the machine endpoints below still need their own secret.
+export function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname;
-  const api = path.startsWith('/api/');
   const headers = { 'Cache-Control': 'private, no-store' };
-  const deny = () => NextResponse.json({ error: 'Sign in required' }, { status: 401, headers });
+  const deny = () => NextResponse.json({ error: 'Not authorised' }, { status: 401, headers });
   const allow = () => {
     const response = NextResponse.next();
     response.headers.set('Cache-Control', headers['Cache-Control']);
     response.headers.set('X-Frame-Options', 'DENY');
+    // Keep customer details out of search engines.
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
     return response;
   };
 
   if (path.startsWith('/_next/static/') || path === '/logo.webp' || path === '/favicon.ico') return NextResponse.next();
-  if (path === '/sign-in' && ['GET', 'HEAD'].includes(request.method)) return allow();
+  // Old bookmarks to the sign-in page.
+  if (path === '/sign-in') return NextResponse.redirect(new URL('/', request.url), { status: 303, headers });
 
-  // The Claude connector: discovery and token exchange are public by design, and
-  // /api/mcp checks its own per-person token. Approving a connection is not
-  // listed here, so it still needs a dashboard sign-in.
-  if (path.startsWith('/.well-known/oauth-') || path === '/api/oauth/authorize') {
-    return ['GET', 'HEAD'].includes(request.method) ? allow() : deny();
-  }
-  if (path === '/api/oauth/register' || path === '/api/oauth/token') return request.method === 'POST' ? allow() : deny();
-  if (path === '/api/mcp') return allow();
-
-  // Machine endpoints never accept a dashboard cookie as a service credential.
   if (path.startsWith('/api/cron/')) {
     const secret = process.env.CRON_SECRET;
     return secret && request.headers.get('authorization') === 'Bearer ' + secret ? allow() : deny();
@@ -36,26 +29,17 @@ export async function middleware(request: NextRequest) {
       request.headers.get('x-telegram-bot-api-secret-token') === secret ? allow() : deny();
   }
 
+  // The Claude connector is called by Claude's servers, not a browser page.
+  // /api/mcp checks its own per-person token.
+  if (['/api/mcp', '/api/oauth/register', '/api/oauth/token'].includes(path)) return allow();
+
+  // Other websites can't make changes through a visitor's browser.
   const host = request.headers.get('host') || '';
   if (!['GET', 'HEAD'].includes(request.method)) {
     const origin = request.headers.get('origin');
     if (!host || !origin || origin !== 'https://' + host && !(host.startsWith('localhost:') && origin === 'http://' + host)) {
       return NextResponse.json({ error: 'Invalid origin' }, { status: 403, headers });
     }
-    if (path === '/api/session' && request.method === 'POST') return allow();
   }
-
-  try {
-    if (host && await signedIn(host, request.cookies.get(cookieName)?.value)) return allow();
-  } catch {
-    return NextResponse.json({ error: 'Session store unavailable' }, { status: 503, headers });
-  }
-  if (api) return deny();
-  const url = request.nextUrl.clone();
-  url.pathname = '/sign-in';
-  url.search = '';
-  // Sign-in accepts paths only. These two aliases reopen the selected Calls view.
-  const view = path === '/calls' && request.nextUrl.searchParams.get('view');
-  url.searchParams.set('next', view === 'board' || view === 'conversions' ? '/' + view : path);
-  return NextResponse.redirect(url, { status: 303, headers });
+  return allow();
 }

@@ -25,7 +25,6 @@ export default function SalesChrome({ children }: { children: React.ReactNode })
     return () => window.removeEventListener('pageshow', reload);
   }, []);
 
-  if (pathname === '/sign-in') return <>{children}</>;
   if (ownChrome) {
     // Ops and team routes provide their own layout — render children without sales chrome
     // and without the pt-14 spacer that offsets the sales top nav.

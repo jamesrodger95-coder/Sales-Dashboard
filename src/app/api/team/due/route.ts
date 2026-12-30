@@ -20,8 +20,8 @@ export async function GET(request: NextRequest) {
 // POST /api/team/due - { key, done }
 export async function POST(request: NextRequest) {
   try {
-    const me = await currentUser(request);
-    if (!me) return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
+    const me = currentUser(request);
+    if (!me) return NextResponse.json({ error: 'Choose your name in the menu at the top of the page first.' }, { status: 400 });
     const body = await request.json().catch(() => ({}));
     if (!isDueKey(body.key)) return NextResponse.json({ error: 'Unknown follow-up' }, { status: 400 });
     await setDueDone(body.key, me, body.done !== false);

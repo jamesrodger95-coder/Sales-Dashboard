@@ -17,7 +17,6 @@ const { needsFollowUp, isDueKey } = require(join(out, 'due.js'));
 const { toItems } = require(join(out, 'handover-parse.js'));
 const store = require(join(out, 'handover.js'));
 const auth = require(join(out, 'connector-auth.js'));
-const { accounts } = require(join(out, 'dashboard-accounts.js'));
 const { james, box } = require(join(out, 'sales-scope.js'));
 
 // A small stand-in for the Redis commands these files use.
@@ -159,7 +158,7 @@ test('a handover needs owners, saves once, and open items can be finished and re
   assert.equal((await store.listHandovers()).length, 1);
 });
 
-test('connector codes work once, need the right verifier, and end with the dashboard key', async () => {
+test('connector codes work once, and need the right verifier and host', async () => {
   const host = 'dashboard.example.test';
   const redirectUri = auth.REDIRECT_URIS[0];
   const verifier = randomBytes(32).toString('base64url');
@@ -178,9 +177,6 @@ test('connector codes work once, need the right verifier, and end with the dashb
 
   const next = await auth.refreshTokens(host, tokens.refresh_token);
   assert.notEqual(next.refresh_token, tokens.refresh_token);
-  const original = accounts.claire;
-  accounts.claire = 'replaced';
-  assert.equal(await auth.connectorUser(host, `Bearer ${next.access_token}`), null);
-  assert.equal(await auth.refreshTokens(host, next.refresh_token), null);
-  accounts.claire = original;
+  assert.equal(await auth.connectorUser(host, `Bearer ${next.access_token}`), 'claire');
+  assert.equal(await auth.connectorUser('other.example.test', `Bearer ${next.access_token}`), null);
 });

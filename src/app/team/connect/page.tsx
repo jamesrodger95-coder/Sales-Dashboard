@@ -25,7 +25,7 @@ export default function ConnectPage() {
         <Copy text={url} />
       </Step>
       <Step title="2. Connect as yourself">
-        <p>Press Connect, sign in with your own dashboard username and password, then approve. Claude will act under your name, so don&apos;t use someone else&apos;s login.</p>
+        <p>Press Connect, choose your own name, then approve. Claude will act under that name.</p>
       </Step>
       <Step title="3. Set up your start-of-shift brief">
         <p>In Claude, create a scheduled task for about 15 minutes before your shift, with this prompt.</p>

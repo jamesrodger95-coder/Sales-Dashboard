@@ -1,12 +1,11 @@
-// OAuth for the Claude connector. Each person approves the connection while
-// signed in to the dashboard, so Claude always acts as a named person.
+// OAuth for the Claude connector. Each person picks their name when they approve
+// the connection, so Claude always acts as a named person. The dashboard has no
+// login, so this says who is connected but doesn't prove it.
 //
 // - Only Claude's own callback address is accepted, so an approval can't be
 //   sent anywhere else. That also means clients don't need storing.
 // - Codes and tokens are stored as hashes. Codes work once.
-// - Replacing or removing someone's dashboard key cuts off their connector too.
 
-import { accounts } from './dashboard-accounts';
 import { kvCommand } from './kv-client';
 import { isPersonId, type PersonId } from './handover-shared';
 
@@ -32,7 +31,7 @@ export function originOf(host: string): string {
 export const resourceOf = (host: string) => `${originOf(host)}/api/mcp`;
 
 export interface AuthRequest { redirectUri: string; challenge: string; state: string }
-interface Grant { user: string; version: string }
+interface Grant { user: string }
 
 async function put(key: string, value: unknown, seconds: number) {
   await kvCommand('SET', key, JSON.stringify(value), 'EX', seconds);
@@ -40,7 +39,7 @@ async function put(key: string, value: unknown, seconds: number) {
 const read = <T>(raw: string | null): T | null => (raw ? JSON.parse(raw) as T : null);
 
 function live(grant: Grant | null): PersonId | null {
-  return grant && isPersonId(grant.user) && accounts[grant.user] === grant.version ? grant.user : null;
+  return grant && isPersonId(grant.user) ? grant.user : null;
 }
 
 export async function saveRequest(host: string, request: AuthRequest): Promise<string> {
@@ -57,7 +56,7 @@ export async function approveRequest(host: string, id: string, user: PersonId): 
   const request = await takeRequest(host, id);
   if (!request) return null;
   const code = random();
-  await put(await slot('code', host, code), { user, version: accounts[user], ...request }, CODE_SECONDS);
+  await put(await slot('code', host, code), { user, ...request }, CODE_SECONDS);
   return { request, code };
 }
 export async function takeRequest(host: string, id: string): Promise<AuthRequest | null> {
@@ -66,7 +65,7 @@ export async function takeRequest(host: string, id: string): Promise<AuthRequest
 
 export interface Tokens { access_token: string; token_type: 'Bearer'; expires_in: number; refresh_token: string }
 async function issue(host: string, user: PersonId): Promise<Tokens> {
-  const grant: Grant = { user, version: accounts[user] };
+  const grant: Grant = { user };
   const access = random(), refresh = random();
   await put(await slot('access', host, access), grant, ACCESS_SECONDS);
   await put(await slot('refresh', host, refresh), grant, REFRESH_SECONDS);

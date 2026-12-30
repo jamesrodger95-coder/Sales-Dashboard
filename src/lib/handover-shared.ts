@@ -6,6 +6,9 @@ import { TEAM, type MemberId } from './team-shared';
 export type PersonId = MemberId | 'james';
 export const PEOPLE: readonly { id: PersonId; name: string }[] = [...TEAM, { id: 'james', name: 'James' }];
 
+/** Holds the name picked in the team menu. */
+export const PERSON_COOKIE = 'dashboard-person';
+
 export function isPersonId(v: unknown): v is PersonId {
   return typeof v === 'string' && PEOPLE.some(p => p.id === v);
 }
