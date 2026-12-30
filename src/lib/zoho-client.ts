@@ -165,7 +165,8 @@ const DEAL_FIELDS = 'Event,Deal_Name,Stage,Email,Phone,Country,Total_Order_Value
 
 // Search has a finite result window. Use disjoint creation dates, splitting
 // busy intervals before reaching the API limit. Never cache a partial result.
-async function ownerRecords<T extends ZohoLead | ZohoDeal>(module: 'Leads' | 'Deals', fields: string, scope = '(Owner.name:equals:James Rodger)'): Promise<T[]> {
+// `since` (epoch seconds) stops the walk early when only recent records matter.
+async function ownerRecords<T extends ZohoLead | ZohoDeal>(module: 'Leads' | 'Deals', fields: string, scope = '(Owner.name:equals:James Rodger)', since = 0): Promise<T[]> {
   const stamp = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000Z', '+00:00');
   async function interval(from: number, to: number): Promise<T[]> {
     const criteria = `(${scope}and((Created_Time:greater_equal:${stamp(from)})and(Created_Time:less_than:${stamp(to)})))`;
@@ -188,8 +189,8 @@ async function ownerRecords<T extends ZohoLead | ZohoDeal>(module: 'Leads' | 'De
 
   const records = new Map<string, T>();
   let end = Math.floor(Date.now() / 1000) + 1;
-  for (let year = new Date().getUTCFullYear(); end > 0; year--) {
-    const start = year <= 2022 ? 0 : Date.UTC(year, 0, 1) / 1000;
+  for (let year = new Date().getUTCFullYear(); end > since; year--) {
+    const start = Math.max(since, year <= 2022 ? 0 : Date.UTC(year, 0, 1) / 1000);
     for (const row of await interval(start, end)) records.set(row.id, row);
     end = start;
   }
@@ -217,6 +218,11 @@ export async function fetchAllJamesDeals(): Promise<ZohoDeal[]> {
     dealsCache = { data, expiry: Date.now() + CACHE_TTL };
     return data;
   }).finally(() => { loadingDeals = undefined; });
+}
+
+/** Deals created since `since` (epoch seconds) that match a Zoho search scope. */
+export function fetchDealsInScope(scope: string, since: number): Promise<ZohoDeal[]> {
+  return ownerRecords<ZohoDeal>('Deals', DEAL_FIELDS, scope, since);
 }
 
 // --- Month filtering helpers ---
@@ -348,12 +354,16 @@ export interface StageHistoryEntry {
 // Zoho requires `fields` on the Stage_History related list. Modified_Time is
 // when the deal entered that stage; Stage_Duration_Calendar_Days is available
 // but not needed for our use case.
+/** As fetchStageHistory, but throws when Zoho can't be read. */
+export async function loadStageHistory(dealId: string): Promise<StageHistoryEntry[]> {
+  const data = await zohoFetch(`/crm/v6/Deals/${dealId}/Stage_History?fields=Stage,Modified_Time,Stage_Duration_Calendar_Days`);
+  return (data.data as StageHistoryEntry[] | undefined) || [];
+}
+
 export async function fetchStageHistory(dealId: string): Promise<StageHistoryEntry[]> {
   if (!dealId) return [];
   try {
-    const data = await zohoFetch(`/crm/v6/Deals/${dealId}/Stage_History?fields=Stage,Modified_Time,Stage_Duration_Calendar_Days`);
-    const rows = (data.data as StageHistoryEntry[] | undefined) || [];
-    return rows;
+    return await loadStageHistory(dealId);
   } catch (err) {
     console.error('[Zoho] fetchStageHistory failed for', dealId, err);
     return [];

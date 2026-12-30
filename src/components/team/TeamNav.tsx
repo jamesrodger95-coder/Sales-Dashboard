@@ -6,7 +6,9 @@ import { TEAM } from '@/lib/team-shared';
 
 const navItems = [
   { href: '/team', label: 'Overview' },
+  { href: '/team/handover', label: 'Handover' },
   ...TEAM.map(m => ({ href: `/team/${m.id}`, label: m.name })),
+  { href: '/team/connect', label: 'Connect Claude' },
 ];
 
 export default function TeamNav() {

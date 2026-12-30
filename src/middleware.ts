@@ -16,6 +16,15 @@ export async function middleware(request: NextRequest) {
   if (path.startsWith('/_next/static/') || path === '/logo.webp' || path === '/favicon.ico') return NextResponse.next();
   if (path === '/sign-in' && ['GET', 'HEAD'].includes(request.method)) return allow();
 
+  // The Claude connector: discovery and token exchange are public by design, and
+  // /api/mcp checks its own per-person token. Approving a connection is not
+  // listed here, so it still needs a dashboard sign-in.
+  if (path.startsWith('/.well-known/oauth-') || path === '/api/oauth/authorize') {
+    return ['GET', 'HEAD'].includes(request.method) ? allow() : deny();
+  }
+  if (path === '/api/oauth/register' || path === '/api/oauth/token') return request.method === 'POST' ? allow() : deny();
+  if (path === '/api/mcp') return allow();
+
   // Machine endpoints never accept a dashboard cookie as a service credential.
   if (path.startsWith('/api/cron/')) {
     const secret = process.env.CRON_SECRET;

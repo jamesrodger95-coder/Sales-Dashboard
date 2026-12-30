@@ -34,11 +34,17 @@ export async function signIn(host: string, user: string, password: string) {
   return token;
 }
 
-export async function signedIn(host: string, token?: string) {
-  if (!token || !/^[a-f0-9]{64}$/.test(token)) return false;
+/** Who this session belongs to, or null when it isn't valid. */
+export async function sessionUser(host: string, token?: string): Promise<string | null> {
+  if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
   const session = await kvGet<Session>(await sessionKey(host, token));
-  return !!session && session.expires > Date.now() && typeof session.version === 'string'
+  const valid = !!session && session.expires > Date.now() && typeof session.version === 'string'
     && accounts[session.user] === session.version;
+  return valid ? session.user : null;
+}
+
+export async function signedIn(host: string, token?: string) {
+  return !!await sessionUser(host, token);
 }
 
 export async function signOut(host: string, token?: string) {

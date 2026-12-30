@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Avatar, ProgressBar } from './bits';
 import PlanEditor, { newId } from './PlanEditor';
+import ShiftPanel from './ShiftPanel';
 import {
   TIME_BLOCKS, TIME_BLOCK_LABEL, WEEKDAYS, WEEKDAY_LABEL,
   addDays, dayProgress, flexibleWeeklyItems, itemsForDay, memberName, mondayOf,
@@ -136,6 +137,7 @@ export default function MemberHub({ memberId }: { memberId: MemberId }) {
     <Shell>
       <Header name={name} role={doc.role} today={today} onEdit={() => setEditing(true)} hasPlan={hasPlan} />
       {error && <ErrorBar message={error} onRetry={load} />}
+      <ShiftPanel memberId={memberId} name={name} />
 
       {!hasPlan ? (
         <EmptyPlan name={name} onStart={() => setEditing(true)} />

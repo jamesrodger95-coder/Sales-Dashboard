@@ -66,3 +66,29 @@ export async function kvDel(key: string): Promise<void> {
     throw new Error(`KV del failed: ${res.status} ${text}`);
   }
 }
+
+async function kvPost(path: string, body: unknown): Promise<unknown> {
+  const creds = getKvCreds();
+  if (!creds) throw new Error('No KV credentials configured');
+  const res = await fetch(`${creds.url}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${creds.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error(`KV command failed: ${res.status}`);
+  return res.json();
+}
+
+/** Run one Redis command, e.g. kvCommand('HGET', key, field). */
+export async function kvCommand<T = unknown>(...command: (string | number)[]): Promise<T> {
+  const data = await kvPost('', command) as { result?: T; error?: string };
+  if (data.error) throw new Error('KV command failed');
+  return data.result as T;
+}
+
+/** Run several commands as one all-or-nothing transaction. */
+export async function kvTransaction(commands: (string | number)[][]): Promise<void> {
+  const data = await kvPost('/multi-exec', commands) as { error?: string }[] | { error?: string };
+  if (!Array.isArray(data) || data.some(r => r?.error)) throw new Error('KV transaction failed');
+}
